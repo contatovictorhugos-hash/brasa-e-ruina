@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>BRASA &amp; RUÍNA — Roguelike Pixel Art</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Silkscreen:wght@400;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <main id="game-shell" class="game-shell">
+    <div id="viewport" class="viewport">
+      <canvas id="gameCanvas" width="480" height="270" aria-label="Arena de combate Brasa e Ruína"></canvas>
+      <div id="crtOverlay" class="crt-overlay" aria-hidden="true"></div>
+      <div id="vignette" class="vignette" aria-hidden="true"></div>
+
+      <!-- IN-GAME HUD -->
+      <div id="hud" class="hud hidden">
+        <!-- Top Left: Vitals & Relics -->
+        <div class="hud-tl">
+          <div class="pixel-panel vitals-panel">
+            <div class="bar-row">
+              <span class="bar-tag hp-tag">PV</span>
+              <div class="pixel-bar hp-bar">
+                <div id="hpLag" class="bar-fill hp-lag"></div>
+                <div id="hpFill" class="bar-fill hp-fill"></div>
+                <div class="bar-segments"></div>
+                <span id="hpText" class="bar-text">100/100</span>
+              </div>
+            </div>
+            <div class="bar-row">
+              <span class="bar-tag en-tag">EN</span>
+              <div class="pixel-bar en-bar">
+                <div id="enFill" class="bar-fill en-fill"></div>
+                <span id="enText" class="bar-text">100</span>
+              </div>
+            </div>
+            <div class="xp-row">
+              <span id="levelBadge" class="level-badge">NV 1</span>
+              <div class="pixel-bar xp-bar">
+                <div id="xpFill" class="bar-fill xp-fill"></div>
+              </div>
+            </div>
+          </div>
+          <div id="relicStrip" class="relic-strip" aria-label="Relíquias ativas"></div>
+        </div>
+
+        <!-- Top Center: Wave / Biome / Boss -->
+        <div class="hud-tc">
+          <div class="pixel-panel wave-panel">
+            <span id="waveText" class="wave-text">Onda 1 · Catacumbas</span>
+            <span id="enemyCount" class="enemy-count">Inimigos: 0</span>
+          </div>
+          <div id="bossHud" class="boss-hud hidden">
+            <div class="boss-name-row">
+              <span id="bossName" class="boss-name">Arconte das Cinzas</span>
+              <span id="bossHpNum" class="boss-hp-num">0/0</span>
+            </div>
+            <div class="pixel-bar boss-bar">
+              <div id="bossLag" class="bar-fill boss-lag"></div>
+              <div id="bossFill" class="bar-fill boss-fill"></div>
+              <div class="bar-segments boss-segments"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Top Right: Score / Combo / Utility / Pixel Minimap -->
+        <div class="hud-tr">
+          <div class="tr-stack">
+            <div class="tr-top-row">
+              <div class="pixel-panel score-panel">
+                <div class="score-line">
+                  <span class="score-label">Almas</span>
+                  <span id="scoreText" class="score-val">0</span>
+                </div>
+                <div id="comboBadge" class="combo-badge hidden">
+                  <span id="comboNum">0x</span>
+                  <div class="combo-timer"><div id="comboBar" class="combo-bar"></div></div>
+                </div>
+              </div>
+              <div class="util-btns">
+                <button id="btnMute" class="pixel-btn icon-btn" type="button" title="Alternar som (M)" aria-label="Alternar som">♪</button>
+                <button id="btnCrt" class="pixel-btn icon-btn" type="button" title="Alternar scanlines CRT" aria-label="Alternar scanlines">▦</button>
+                <button id="btnTouchToggle" class="pixel-btn icon-btn" type="button" title="Alternar controles de toque" aria-label="Controles de toque" aria-pressed="false">◎</button>
+                <button id="btnPause" class="pixel-btn icon-btn" type="button" title="Pausar (Esc / P)" aria-label="Pausar">II</button>
+              </div>
+            </div>
+            <div class="minimap-frame">
+              <canvas id="minimapCanvas" width="64" height="42" aria-label="Minimapa da arena"></canvas>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bottom Center: 6-slot Skill Hotbar -->
+        <div class="hud-bc">
+          <div class="skill-bar">
+            <div id="slotCombo" class="skill-slot ready">
+              <span class="slot-key">LMB</span>
+              <img id="iconCombo" class="slot-icon" alt="Combo" />
+              <div class="combo-pips">
+                <i id="pip1" class="pip"></i>
+                <i id="pip2" class="pip"></i>
+                <i id="pip3" class="pip"></i>
+              </div>
+              <span id="comboSlotName" class="slot-name">Corte</span>
+            </div>
+
+            <div id="slotWave" class="skill-slot ready">
+              <span class="slot-key">RMB</span>
+              <img id="iconWave" class="slot-icon" alt="Ataque Especial" />
+              <div id="cdWave" class="slot-cd"></div>
+              <span class="slot-cost">25</span>
+              <span id="waveSlotName" class="slot-name">Lunar</span>
+            </div>
+
+            <div id="slotDash" class="skill-slot ready">
+              <span class="slot-key">ESP</span>
+              <img id="iconDash" class="slot-icon" alt="Passo Fantasma" />
+              <div id="cdDash" class="slot-cd"></div>
+              <span id="dashCharges" class="slot-charges">1</span>
+              <span class="slot-name">Passo</span>
+            </div>
+
+            <div id="slotNova" class="skill-slot ready">
+              <span class="slot-key">Q</span>
+              <img id="iconNova" class="slot-icon" alt="Nova de Chamas" />
+              <div id="cdNova" class="slot-cd"></div>
+              <span id="cdNovaText" class="slot-cd-text"></span>
+              <span class="slot-name">Nova</span>
+            </div>
+
+            <div id="slotSpears" class="skill-slot ready">
+              <span class="slot-key">E</span>
+              <img id="iconSpears" class="slot-icon" alt="Lanças Espectrais" />
+              <div id="cdSpears" class="slot-cd"></div>
+              <span id="cdSpearsText" class="slot-cd-text"></span>
+              <span class="slot-name">Lanças</span>
+            </div>
+
+            <div id="slotUlt" class="skill-slot ult-slot">
+              <span class="slot-key">R</span>
+              <img id="iconUlt" class="slot-icon" alt="Julgamento das Cinzas" />
+              <div id="ultFill" class="ult-charge-fill"></div>
+              <span id="ultPct" class="slot-cd-text ult-pct">0%</span>
+              <span class="slot-name">Suprema</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Touch Controls (coarse pointer / mobile / toggleable) -->
+        <div id="touchControls" class="touch-controls hidden" aria-label="Controles de toque">
+          <div id="touchStick" class="touch-stick" role="application" aria-label="Direcional de movimento">
+            <div id="touchKnob" class="touch-knob"></div>
+          </div>
+          <div class="touch-actions">
+            <button id="tBtnAtk" class="touch-btn touch-atk" type="button" aria-label="Atacar">ATK</button>
+            <button id="tBtnWave" class="touch-btn touch-wave" type="button" aria-label="Ataque Especial">RMB</button>
+            <button id="tBtnDash" class="touch-btn touch-dash" type="button" aria-label="Passo Fantasma">ESP</button>
+            <button id="tBtnNova" class="touch-btn touch-q" type="button" aria-label="Nova de Chamas">Q</button>
+            <button id="tBtnSpears" class="touch-btn touch-e" type="button" aria-label="Lanças Espectrais">E</button>
+            <button id="tBtnUlt" class="touch-btn touch-r" type="button" aria-label="Suprema">R</button>
+          </div>
+        </div>
+
+        <!-- Incandescente banner -->
+        <div id="incandescentBanner" class="state-banner hidden">INCANDESCENTE</div>
+      </div>
+
+      <!-- TITLE SCREEN -->
+      <div id="titleScreen" class="overlay title-screen">
+        <div class="title-box">
+          <div class="title-crest" aria-hidden="true"></div>
+          <h1 class="game-title">BRASA &amp; RUÍNA</h1>
+          <p class="game-subtitle">Aço, cinzas e relíquias em uma descida sem retorno</p>
+
+          <div class="title-records">
+            <span class="record-pill">Recorde: <strong id="bestScore">0</strong> almas</span>
+            <span class="record-pill">Melhor onda: <strong id="bestWave">0</strong></span>
+          </div>
+
+          <div id="weaponSelector" class="weapon-selector" role="group" aria-label="Escolha sua arma inicial">
+            <button type="button" class="weapon-card selected" data-weapon="sword" aria-pressed="true">
+              <img id="iconWepSword" class="weapon-icon" alt="" />
+              <strong class="weapon-name">Lâmina das Cinzas</strong>
+              <span class="weapon-tag">Equilibrada · Giro 360°</span>
+            </button>
+            <button type="button" class="weapon-card" data-weapon="hammer" aria-pressed="false">
+              <img id="iconWepHammer" class="weapon-icon" alt="" />
+              <strong class="weapon-name">Martelo da Forja</strong>
+              <span class="weapon-tag">Pesado · Tremor Ígneo</span>
+            </button>
+            <button type="button" class="weapon-card" data-weapon="daggers" aria-pressed="false">
+              <img id="iconWepDaggers" class="weapon-icon" alt="" />
+              <strong class="weapon-name">Adagas do Vazio</strong>
+              <span class="weapon-tag">Rápida · Alto Crítico</span>
+            </button>
+          </div>
+
+          <div class="title-actions">
+            <button id="btnStart" class="pixel-btn primary-btn" type="button">Iniciar Descida</button>
+            <button id="btnGuide" class="pixel-btn secondary-btn" type="button">Bestiário &amp; Controles</button>
+          </div>
+
+          <div class="controls-strip">
+            <span><kbd>WASD</kbd> Mover</span>
+            <span><kbd>LMB</kbd> Combo 1-2-3</span>
+            <span><kbd>RMB</kbd> Especial</span>
+            <span><kbd>ESP</kbd> Passo</span>
+            <span><kbd>Q</kbd> Nova</span>
+            <span><kbd>E</kbd> Lanças</span>
+            <span><kbd>R</kbd> Suprema</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- WAVE ANNOUNCEMENT TOAST -->
+      <div id="waveToast" class="wave-toast hidden" aria-live="polite">
+        <span id="waveToastSub" class="wave-toast-sub">Catacumbas</span>
+        <strong id="waveToastMain" class="wave-toast-main">Onda 1</strong>
+      </div>
+    </div>
+  </main>
+
+  <!-- NATIVE <dialog> MODALS (top-layer, accessible, focus-contained) -->
+  <dialog id="relicModal" class="pixel-dialog relic-dialog" closedby="none" aria-labelledby="relicModalTitle">
+    <div class="pixel-panel modal-panel relic-modal-panel">
+      <h1 id="relicModalTitle" class="modal-title">Altar das Relíquias</h1>
+      <p id="relicModalSub" class="modal-sub">Escolha uma relíquia para moldar sua descida (teclas 1, 2 ou 3)</p>
+      <div id="relicChoices" class="relic-grid"></div>
+    </div>
+  </dialog>
+
+  <dialog id="guideModal" class="pixel-dialog guide-dialog" closedby="any" aria-labelledby="guideModalTitle">
+    <div class="pixel-panel modal-panel guide-panel">
+      <div class="modal-header">
+        <h1 id="guideModalTitle" class="modal-title">Bestiário &amp; Controles</h1>
+        <button id="btnCloseGuide" class="pixel-btn icon-btn" type="button" aria-label="Fechar" autofocus>✕</button>
+      </div>
+      <div class="guide-grid">
+        <section class="guide-sec">
+          <h2>Arsenal</h2>
+          <ul class="guide-list">
+            <li><strong>LMB / J</strong> — Combo de 3 golpes adaptado à sua arma (Espada, Martelo ou Adagas).</li>
+            <li><strong>RMB / K</strong> — Técnica especial (25 EN): destrói projéteis inimigos no caminho.</li>
+            <li><strong>Espaço / Shift</strong> — Passo Fantasma: avanço invulnerável que quebra urnas e atravessa ataques.</li>
+            <li><strong>Q</strong> — Nova de Chamas: explosão radial que queima inimigos e limpa projéteis próximos.</li>
+            <li><strong>E</strong> — Lanças Espectrais: 5 adagas arcanas guiadas que perfuram inimigos.</li>
+            <li><strong>R</strong> — Julgamento das Cinzas (100%): pilares de fogo em até 8 alvos + Estado Incandescente.</li>
+          </ul>
+        </section>
+        <section class="guide-sec">
+          <h2>Ameaças</h2>
+          <div id="bestiaryList" class="bestiary-list"></div>
+        </section>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="pauseModal" class="pixel-dialog compact-dialog" aria-labelledby="pauseModalTitle">
+    <div class="pixel-panel modal-panel compact-panel">
+      <h1 id="pauseModalTitle" class="modal-title">Pausa</h1>
+      <p class="modal-sub">Descida suspensa nas sombras</p>
+      <div class="pause-actions">
+        <button id="btnResume" class="pixel-btn primary-btn" type="button" autofocus>Continuar</button>
+        <button id="btnPauseGuide" class="pixel-btn secondary-btn" type="button">Bestiário &amp; Controles</button>
+        <button id="btnRestartPause" class="pixel-btn danger-btn" type="button">Nova Descida</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="gameOverModal" class="pixel-dialog gameover-dialog" closedby="none" aria-labelledby="gameOverTitle">
+    <div class="pixel-panel modal-panel gameover-panel">
+      <div id="newRecordBadge" class="record-banner hidden">NOVO RECORDE</div>
+      <h1 id="gameOverTitle" class="modal-title gameover-title">Brasa Extinta</h1>
+      <p class="modal-sub">As catacumbas reclamaram sua alma</p>
+      <div class="stats-grid">
+        <div class="stat-cell"><span>Onda</span><strong id="goWave">1</strong></div>
+        <div class="stat-cell"><span>Almas</span><strong id="goScore">0</strong></div>
+        <div class="stat-cell"><span>Abates</span><strong id="goKills">0</strong></div>
+        <div class="stat-cell"><span>Relíquias</span><strong id="goRelics">0</strong></div>
+      </div>
+      <div id="goRelicRow" class="go-relic-row"></div>
+      <div class="pause-actions">
+        <button id="btnRetry" class="pixel-btn primary-btn" type="button" autofocus>Nova Descida</button>
+        <button id="btnToTitle" class="pixel-btn secondary-btn" type="button">Tela Inicial</button>
+      </div>
+    </div>
+  </dialog>
+
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
