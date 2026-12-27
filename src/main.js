@@ -7,6 +7,7 @@ import { Renderer3D } from './renderer3d.js';
 import { GameEngine } from './engine.js';
 import { RARITY_LABELS } from './relics.js';
 import { BESTIARY } from './enemies.js';
+import { META_UPGRADES, getUpgradeCost, buyMetaUpgrade, saveMeta } from './meta.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -14,12 +15,16 @@ const viewport = $('viewport');
 const canvas = $('gameCanvas');
 const overlayCanvas = $('overlayCanvas');
 const minimapCanvas = $('minimapCanvas');
+const dungeonMapCanvas = $('dungeonMapCanvas');
 const hud = $('hud');
 const titleScreen = $('titleScreen');
 const relicModal = $('relicModal');
 const guideModal = $('guideModal');
 const pauseModal = $('pauseModal');
 const gameOverModal = $('gameOverModal');
+const metaModal = $('metaModal');
+const shopModal = $('shopModal');
+const roomClearBanner = $('roomClearBanner');
 const crtOverlay = $('crtOverlay');
 const waveToast = $('waveToast');
 const touchControls = $('touchControls');
@@ -127,9 +132,84 @@ function syncTouchControls() {
 }
 syncTouchControls();
 
-function showWaveToast(wave, biomeName, isBoss, bossLabel = 'Arconte') {
-  $('waveToastSub').textContent = isBoss ? `${biomeName} · Chefe` : biomeName;
-  $('waveToastMain').textContent = isBoss ? `Onda ${wave} — ${bossLabel}` : `Onda ${wave}`;
+function refreshMetaUi() {
+  $('titleMetaSouls').textContent = engine.meta.souls.toLocaleString('pt-BR');
+  $('metaSoulsCount').textContent = engine.meta.souls.toLocaleString('pt-BR');
+  const grid = $('metaGrid');
+  grid.innerHTML = '';
+  for (const upg of META_UPGRADES) {
+    const lvl = engine.meta.upgrades[upg.id] || 0;
+    const maxed = lvl >= upg.maxLevel;
+    const cost = getUpgradeCost(upg, lvl);
+    const canBuy = !maxed && engine.meta.souls >= cost;
+
+    const card = document.createElement('div');
+    card.className = 'meta-card';
+    const img = document.createElement('img');
+    img.src = sprites.relics[upg.icon].dataUrl;
+    img.alt = upg.name;
+
+    const body = document.createElement('div');
+    body.className = 'meta-card-body';
+    body.innerHTML = `
+      <strong>${upg.name}</strong>
+      <span class="meta-card-lvl">Nv ${lvl}/${upg.maxLevel}</span>
+      <span>${upg.desc}</span>
+    `;
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `pixel-btn ${canBuy ? 'primary-btn' : 'secondary-btn'}`;
+    btn.style.padding = '6px 9px';
+    btn.style.fontSize = '9px';
+    btn.textContent = maxed ? 'MÁX' : `${cost}`;
+    btn.disabled = !canBuy;
+    btn.addEventListener('click', () => {
+      audio.unlock();
+      if (buyMetaUpgrade(engine.meta, upg.id)) {
+        audio.playShopBuy();
+        refreshMetaUi();
+      }
+    });
+
+    card.append(img, body, btn);
+    grid.appendChild(card);
+  }
+}
+
+function openShopModal(offers, currentSouls) {
+  $('shopSoulsCount').textContent = currentSouls.toLocaleString('pt-BR');
+  const grid = $('shopGrid');
+  grid.innerHTML = '';
+  for (const off of offers) {
+    const canBuy = !off.purchased && currentSouls >= off.cost;
+    const card = document.createElement('div');
+    card.className = 'meta-card';
+    const img = document.createElement('img');
+    img.src = sprites.relics[off.icon].dataUrl;
+    img.alt = off.name;
+    const body = document.createElement('div');
+    body.className = 'meta-card-body';
+    body.innerHTML = `<strong>${off.name}</strong><span>${off.desc}</span>`;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `pixel-btn ${canBuy ? 'primary-btn' : 'secondary-btn'}`;
+    btn.style.padding = '6px 9px';
+    btn.style.fontSize = '9px';
+    btn.textContent = off.purchased ? 'COMPRADO' : `${off.cost}`;
+    btn.disabled = !canBuy;
+    btn.addEventListener('click', () => {
+      engine.buyShopOffer(off);
+    });
+    card.append(img, body, btn);
+    grid.appendChild(card);
+  }
+  openDialog(shopModal);
+}
+
+function showWaveToast(floorNum, label, isBoss, bossLabel = 'Arconte') {
+  $('waveToastSub').textContent = isBoss ? `${label} · Chefe` : label;
+  $('waveToastMain').textContent = isBoss ? `Andar ${floorNum} — ${bossLabel}` : `Andar ${floorNum}`;
   waveToast.classList.remove('hidden');
   if (toastTimer) clearTimeout(toastTimer);
   toastTimer = setTimeout(() => waveToast.classList.add('hidden'), 2200);
@@ -172,9 +252,10 @@ function updateHud(s) {
   $('levelBadge').textContent = `NV ${s.level}`;
   $('xpFill').style.width = `${Math.min(100, (s.xp / s.xpToNext) * 100)}%`;
 
-  $('waveText').textContent = `Onda ${s.wave} · ${s.biomeName}`;
-  $('enemyCount').textContent = `Inimigos: ${s.remaining}`;
+  $('waveText').textContent = `Andar ${s.floorNum} · ${s.roomTypeLabel} · #${s.runSeed}`;
+  $('enemyCount').textContent = s.remaining > 0 ? `Inimigos: ${s.remaining}` : s.layoutName;
   $('scoreText').textContent = s.score.toLocaleString('pt-BR');
+  $('tBtnInteract').classList.toggle('hidden', !s.hasInteract);
 
   const comboBadge = $('comboBadge');
   if (s.combo >= 2) {
@@ -274,12 +355,15 @@ function openGameOver(data) {
   hud.classList.add('hidden');
   closeDialog(relicModal);
   closeDialog(pauseModal);
+  closeDialog(shopModal);
   $('goWave').textContent = String(data.wave);
+  $('goRooms').textContent = String(data.roomsCleared || 0);
+  $('goSeed').textContent = `#${data.runSeed || '00000'}`;
   $('goScore').textContent = data.score.toLocaleString('pt-BR');
   $('goKills').textContent = String(data.kills);
-  const totalRelics = Object.values(data.relicCounts).reduce((a, b) => a + b, 0);
-  $('goRelics').textContent = String(totalRelics);
+  $('goBankedLine').textContent = `+${(data.soulsBanked || 0).toLocaleString('pt-BR')} Almas guardadas no Altar (${(data.totalSouls || 0).toLocaleString('pt-BR')} total)`;
   $('newRecordBadge').classList.toggle('hidden', !data.newRecord);
+  $('titleMetaSouls').textContent = (data.totalSouls || 0).toLocaleString('pt-BR');
 
   const row = $('goRelicRow');
   row.innerHTML = '';
@@ -307,6 +391,12 @@ const engine = new GameEngine(
     onHudUpdate: updateHud,
     onWaveToast: showWaveToast,
     onOpenRelicModal: openRelicModal,
+    onOpenShop: openShopModal,
+    onCloseShop() { closeDialog(shopModal); },
+    onRoomClear(show, text = 'SALA LIMPA — ESCOLHA UMA PORTA') {
+      roomClearBanner.textContent = text;
+      roomClearBanner.classList.toggle('hidden', !show);
+    },
     onPauseChange(paused) {
       if (paused) openDialog(pauseModal);
       else closeDialog(pauseModal);
@@ -314,20 +404,26 @@ const engine = new GameEngine(
     onGameOver: openGameOver,
     onShowTitle() {
       hud.classList.add('hidden');
+      roomClearBanner.classList.add('hidden');
       closeDialog(pauseModal);
       closeDialog(gameOverModal);
       closeDialog(relicModal);
+      closeDialog(shopModal);
       titleScreen.classList.remove('hidden');
       $('bestScore').textContent = engine.bestScore.toLocaleString('pt-BR');
       $('bestWave').textContent = String(engine.bestWave);
+      refreshMetaUi();
     },
   },
   { renderer3d, overlayCanvas: renderer3d ? overlayCanvas : null }
 );
 
 engine.setMinimapCanvas(minimapCanvas);
+engine.setDungeonMapCanvas(dungeonMapCanvas);
 $('bestScore').textContent = engine.bestScore.toLocaleString('pt-BR');
 $('bestWave').textContent = String(engine.bestWave);
+refreshMetaUi();
+void saveMeta;
 
 // Keep 3D WebGL canvas & EffectComposer locked to viewport size
 function handleResize() {
@@ -373,6 +469,14 @@ $('btnToTitle').addEventListener('click', () => { audio.playUiClick(); engine.go
 $('btnGuide').addEventListener('click', () => { audio.unlock(); audio.playUiClick(); openDialog(guideModal); });
 $('btnPauseGuide').addEventListener('click', () => { audio.playUiClick(); openDialog(guideModal); });
 $('btnCloseGuide').addEventListener('click', () => { audio.playUiClick(); closeDialog(guideModal); });
+
+$('btnMeta').addEventListener('click', () => { audio.unlock(); audio.playUiClick(); refreshMetaUi(); openDialog(metaModal); });
+$('btnGoMeta').addEventListener('click', () => { audio.unlock(); audio.playUiClick(); refreshMetaUi(); openDialog(metaModal); });
+$('btnCloseMeta').addEventListener('click', () => { audio.playUiClick(); closeDialog(metaModal); });
+$('btnCloseShop').addEventListener('click', () => { audio.playUiClick(); closeDialog(shopModal); engine.closeShop(); });
+shopModal.addEventListener('close', () => {
+  if (engine.state === 'shop') engine.closeShop();
+});
 
 $('btnMute').addEventListener('click', () => {
   audio.unlock();
@@ -508,6 +612,7 @@ bindTouchBtn('tBtnDash', () => {
 bindTouchBtn('tBtnNova', () => engine.player.tryNova(engine));
 bindTouchBtn('tBtnSpears', () => engine.player.trySpears(engine));
 bindTouchBtn('tBtnUlt', () => engine.player.tryUltimate(engine));
+bindTouchBtn('tBtnInteract', () => engine.tryInteract());
 
 // Keyboard controls
 window.addEventListener('keydown', (e) => {
@@ -571,6 +676,7 @@ window.addEventListener('keydown', (e) => {
     if (code === 'KeyQ') engine.player.tryNova(engine);
     if (code === 'KeyE') engine.player.trySpears(engine);
     if (code === 'KeyR') engine.player.tryUltimate(engine);
+    if (code === 'KeyF') engine.tryInteract();
   }
 });
 

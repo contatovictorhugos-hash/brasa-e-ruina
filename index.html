@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>BRASA &amp; RUÍNA — Roguelike HD-2D</title>
+  <title>BRASA &amp; RUÍNA V3 — Roguelike HD-2D</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Silkscreen:wght@400;700&display=swap" rel="stylesheet" />
@@ -48,12 +48,13 @@
           <div id="relicStrip" class="relic-strip" aria-label="Relíquias ativas"></div>
         </div>
 
-        <!-- Top Center: Wave / Biome / Boss -->
+        <!-- Top Center: Floor / Biome / Room / Boss -->
         <div class="hud-tc">
           <div class="pixel-panel wave-panel">
-            <span id="waveText" class="wave-text">Onda 1 · Catacumbas</span>
+            <span id="waveText" class="wave-text">Andar 1 · Catacumbas</span>
             <span id="enemyCount" class="enemy-count">Inimigos: 0</span>
           </div>
+          <div id="roomClearBanner" class="room-clear-banner hidden">SALA LIMPA — ESCOLHA UMA PORTA</div>
           <div id="bossHud" class="boss-hud hidden">
             <div class="boss-name-row">
               <span id="bossName" class="boss-name">Arconte das Cinzas</span>
@@ -89,8 +90,13 @@
                 <button id="btnPause" class="pixel-btn icon-btn" type="button" title="Pausar (Esc / P)" aria-label="Pausar">II</button>
               </div>
             </div>
-            <div class="minimap-frame">
-              <canvas id="minimapCanvas" width="64" height="42" aria-label="Minimapa da arena"></canvas>
+            <div class="maps-row">
+              <div class="minimap-frame" title="Mapa procedural do andar">
+                <canvas id="dungeonMapCanvas" width="76" height="48" aria-label="Mapa do andar"></canvas>
+              </div>
+              <div class="minimap-frame" title="Minimapa da sala">
+                <canvas id="minimapCanvas" width="64" height="42" aria-label="Minimapa da arena"></canvas>
+              </div>
             </div>
           </div>
         </div>
@@ -163,6 +169,7 @@
             <button id="tBtnNova" class="touch-btn touch-q" type="button" aria-label="Nova de Chamas">Q</button>
             <button id="tBtnSpears" class="touch-btn touch-e" type="button" aria-label="Lanças Espectrais">E</button>
             <button id="tBtnUlt" class="touch-btn touch-r" type="button" aria-label="Suprema">R</button>
+            <button id="tBtnInteract" class="touch-btn touch-interact hidden" type="button" aria-label="Interagir">F</button>
           </div>
         </div>
 
@@ -202,6 +209,7 @@
 
           <div class="title-actions">
             <button id="btnStart" class="pixel-btn primary-btn" type="button">Iniciar Descida</button>
+            <button id="btnMeta" class="pixel-btn secondary-btn" type="button">Altar das Almas · <span id="titleMetaSouls">0</span></button>
             <button id="btnGuide" class="pixel-btn secondary-btn" type="button">Bestiário &amp; Controles</button>
           </div>
 
@@ -213,6 +221,7 @@
             <span><kbd>Q</kbd> Nova</span>
             <span><kbd>E</kbd> Lanças</span>
             <span><kbd>R</kbd> Suprema</span>
+            <span><kbd>F</kbd> Interagir</span>
           </div>
         </div>
       </div>
@@ -276,18 +285,44 @@
     <div class="pixel-panel modal-panel gameover-panel">
       <div id="newRecordBadge" class="record-banner hidden">NOVO RECORDE</div>
       <h1 id="gameOverTitle" class="modal-title gameover-title">Brasa Extinta</h1>
-      <p class="modal-sub">As catacumbas reclamaram sua alma</p>
+      <p class="modal-sub">As catacumbas reclamaram sua alma · Seed <strong id="goSeed">#00000</strong></p>
       <div class="stats-grid">
-        <div class="stat-cell"><span>Onda</span><strong id="goWave">1</strong></div>
+        <div class="stat-cell"><span>Andar</span><strong id="goWave">1</strong></div>
+        <div class="stat-cell"><span>Salas</span><strong id="goRooms">0</strong></div>
         <div class="stat-cell"><span>Almas</span><strong id="goScore">0</strong></div>
         <div class="stat-cell"><span>Abates</span><strong id="goKills">0</strong></div>
-        <div class="stat-cell"><span>Relíquias</span><strong id="goRelics">0</strong></div>
       </div>
+      <p id="goBankedLine" class="meta-banked">+0 Almas guardadas no Altar</p>
       <div id="goRelicRow" class="go-relic-row"></div>
       <div class="pause-actions">
         <button id="btnRetry" class="pixel-btn primary-btn" type="button" autofocus>Nova Descida</button>
+        <button id="btnGoMeta" class="pixel-btn secondary-btn" type="button">Altar das Almas</button>
         <button id="btnToTitle" class="pixel-btn secondary-btn" type="button">Tela Inicial</button>
       </div>
+    </div>
+  </dialog>
+
+  <!-- ALTAR DAS ALMAS (Permanent Meta-Progression) -->
+  <dialog id="metaModal" class="pixel-dialog meta-dialog" closedby="any" aria-labelledby="metaModalTitle">
+    <div class="pixel-panel modal-panel meta-panel">
+      <div class="modal-header">
+        <h1 id="metaModalTitle" class="modal-title">Altar das Almas</h1>
+        <button id="btnCloseMeta" class="pixel-btn icon-btn" type="button" aria-label="Fechar" autofocus>✕</button>
+      </div>
+      <p class="modal-sub">Melhorias permanentes para todas as descidas · Banco: <strong id="metaSoulsCount">0</strong> Almas</p>
+      <div id="metaGrid" class="meta-grid"></div>
+    </div>
+  </dialog>
+
+  <!-- MERCADOR DAS CINZAS (In-run Shrine Shop) -->
+  <dialog id="shopModal" class="pixel-dialog shop-dialog" closedby="any" aria-labelledby="shopModalTitle">
+    <div class="pixel-panel modal-panel shop-panel">
+      <div class="modal-header">
+        <h1 id="shopModalTitle" class="modal-title">Mercador das Cinzas</h1>
+        <button id="btnCloseShop" class="pixel-btn icon-btn" type="button" aria-label="Fechar" autofocus>✕</button>
+      </div>
+      <p class="modal-sub">Suas Almas desta descida: <strong id="shopSoulsCount">0</strong></p>
+      <div id="shopGrid" class="shop-grid"></div>
     </div>
   </dialog>
 

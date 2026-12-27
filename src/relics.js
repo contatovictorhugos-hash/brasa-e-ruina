@@ -194,20 +194,68 @@ export const RELICS = [
       player.mods.incandescentShield += 1;
     },
   },
+  // V3 RELICS
+  {
+    id: 'bolsa_andarilho',
+    name: 'Bolsa do Andarilho',
+    rarity: 'comum',
+    icon: 'pouch',
+    desc: '+25% Almas ganhas e recupera 12 PV ao limpar cada sala.',
+    maxStacks: 3,
+    apply(player) {
+      player.mods.soulMult += 0.25;
+      player.mods.healOnClear += 12;
+    },
+  },
+  {
+    id: 'passo_flamejante',
+    name: 'Passo Flamejante',
+    rarity: 'rara',
+    icon: 'fire_step',
+    desc: 'Passo Fantasma deixa chamas no chão que queimam inimigos.',
+    maxStacks: 2,
+    apply(player) {
+      player.mods.dashFire += 1;
+    },
+  },
+  {
+    id: 'cristalizador',
+    name: 'Cristalizador',
+    rarity: 'rara',
+    icon: 'crystal_icon',
+    desc: '+2 Cristais Voláteis por sala e explosões 40% maiores.',
+    maxStacks: 2,
+    apply(player) {
+      player.mods.extraCrystals += 2;
+      player.mods.crystalPower += 0.4;
+    },
+  },
+  {
+    id: 'matador_chefes',
+    name: 'Matador de Chefes',
+    rarity: 'lendaria',
+    icon: 'slayer',
+    desc: '+35% de dano contra Elites e Chefes.',
+    maxStacks: 2,
+    apply(player) {
+      player.mods.bossSlayer += 0.35;
+    },
+  },
 ];
 
-export function rollRelicChoices(player, count = 3, boostRare = false) {
+export function rollRelicChoices(player, count = 3, boostRare = false, luckLevel = 0) {
   const pool = RELICS.filter((r) => (player.relicCounts[r.id] || 0) < r.maxStacks);
   if (pool.length === 0) return [];
 
   const chosen = [];
   const remaining = [...pool];
+  const luckBonus = luckLevel * 0.6;
 
   while (chosen.length < count && remaining.length > 0) {
     const weights = remaining.map((r) => {
-      if (r.rarity === 'comum') return boostRare ? 2.5 : 5.0;
-      if (r.rarity === 'rara') return boostRare ? 4.2 : 2.8;
-      return boostRare ? 2.8 : 1.1; // lendaria
+      if (r.rarity === 'comum') return boostRare ? 2.2 : Math.max(2.0, 5.0 - luckLevel * 0.5);
+      if (r.rarity === 'rara') return (boostRare ? 4.4 : 2.8) + luckBonus;
+      return (boostRare ? 3.0 : 1.1) + luckBonus * 0.8; // lendaria
     });
     const total = weights.reduce((a, b) => a + b, 0);
     let pick = Math.random() * total;

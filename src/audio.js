@@ -241,6 +241,38 @@ export class AudioManager {
     this._tone(740, 880, 0.06, 'triangle', 0.05, 0.04);
   }
 
+  playDoorOpen() {
+    this._tone(294, 440, 0.18, 'triangle', 0.14);
+    this._tone(440, 587, 0.22, 'triangle', 0.14, 0.1);
+    this._noise(0.2, 600, 0.1, 'lowpass', 0.04);
+  }
+
+  playRoomEnter() {
+    this._tone(220, 330, 0.14, 'sine', 0.12);
+    this._noise(0.12, 900, 0.09, 'bandpass');
+  }
+
+  playChestOpen() {
+    const notes = [523, 659, 784, 1046];
+    notes.forEach((n, i) => this._tone(n, n, 0.14, 'triangle', 0.15, i * 0.06));
+  }
+
+  playTrapSnap() {
+    this._noise(0.09, 2800, 0.2, 'highpass');
+    this._tone(420, 120, 0.09, 'sawtooth', 0.14);
+  }
+
+  playCrystalBoom() {
+    this._noise(0.32, 950, 0.3, 'lowpass');
+    this._tone(680, 90, 0.26, 'sawtooth', 0.2);
+    this._tone(980, 240, 0.18, 'square', 0.12, 0.03);
+  }
+
+  playShopBuy() {
+    this._tone(659, 880, 0.08, 'triangle', 0.14);
+    this._tone(988, 1318, 0.12, 'triangle', 0.14, 0.06);
+  }
+
   startBgm() {
     if (this.bgmPlaying) return;
     this.bgmPlaying = true;

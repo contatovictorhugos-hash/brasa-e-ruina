@@ -15,6 +15,7 @@ export const BESTIARY = [
   { key: 'fission_ooze', name: 'Slime Prismático', desc: 'Deixa poças lentas e se divide em 2 mini-slimes.' },
   { key: 'ashen_archon', name: 'Arconte das Cinzas', desc: 'Chefe: espirais de brasa, investidas ígneas e meteoros.' },
   { key: 'void_weaver', name: 'Tecelão do Abismo', desc: 'Chefe: grade de lasers, enxames da fenda e orbes orbitais.' },
+  { key: 'obsidian_colossus', name: 'Colosso de Obsidiana', desc: 'Chefe: esmagamento vulcânico, cruz de magma e investidas sísmicas.' },
 ];
 
 export const ENEMY_SPECS = {
@@ -57,6 +58,10 @@ export const ENEMY_SPECS = {
   void_weaver: {
     name: 'Tecelão do Abismo', hp: 820, speed: 42, r: 14, damage: 18, xp: 170, score: 820,
     hitColor: '#c48aff', isBoss: true,
+  },
+  obsidian_colossus: {
+    name: 'Colosso de Obsidiana', hp: 900, speed: 36, r: 16, damage: 21, xp: 185, score: 900,
+    hitColor: '#ff7b3b', isBoss: true,
   },
 };
 
@@ -399,6 +404,8 @@ export function updateEnemy(e, dt, engine) {
     _updateBoss(e, dt, engine, toPlayer, d, sp);
   } else if (e.type === 'void_weaver') {
     _updateVoidWeaver(e, dt, engine, toPlayer, d, sp);
+  } else if (e.type === 'obsidian_colossus') {
+    _updateObsidianColossus(e, dt, engine, toPlayer, d, sp);
   }
 
   // Apply movement + knockback decay (skip normal move while blinked out)
@@ -646,6 +653,121 @@ function _updateVoidWeaver(e, dt, engine, toPlayer, d, sp) {
   }
 }
 
+function _updateObsidianColossus(e, dt, engine, toPlayer, d, sp) {
+  const p = engine.player;
+  if (e.state === 'chase') {
+    e.vx = Math.cos(toPlayer) * sp;
+    e.vy = Math.sin(toPlayer) * sp;
+    e.timer -= dt;
+    if (e.timer <= 0) {
+      const pattern = e.bossPhase % 3;
+      e.bossPhase += 1;
+      e.vx = 0;
+      e.vy = 0;
+      if (pattern === 0) {
+        e.state = 'slam_charge';
+        e.timer = 0.78;
+      } else if (pattern === 1) {
+        e.state = 'cross_charge';
+        e.timer = 0.72;
+        engine.audio.playLaserCharge();
+        e.laserLines = [
+          { x1: e.x, y1: e.y, x2: Math.min(604, e.x + 220), y2: e.y },
+          { x1: e.x, y1: e.y, x2: Math.max(36, e.x - 220), y2: e.y },
+          { x1: e.x, y1: e.y, x2: e.x, y2: Math.min(380, e.y + 220) },
+          { x1: e.x, y1: e.y, x2: e.x, y2: Math.max(36, e.y - 220) },
+        ];
+      } else {
+        e.state = 'lunge_charge';
+        e.bossLungeCount = 2;
+        e.timer = 0.56;
+        e.dashDirX = Math.cos(toPlayer);
+        e.dashDirY = Math.sin(toPlayer);
+      }
+    }
+  } else if (e.state === 'slam_charge') {
+    e.timer -= dt;
+    if (e.timer <= 0) {
+      engine.audio.playHammerSlam(3);
+      engine.addShake(7.5);
+      engine.effects.spawnRing(e.x, e.y, 72, '#ff6e2a', 0.35, 5);
+      engine.effects.spawnDecal(e.x, e.y, 'scorch', 26, 10);
+      for (let i = 0; i < 10; i++) {
+        const a = (i / 10) * Math.PI * 2;
+        engine.enemyProjectiles.push({
+          kind: 'boulder',
+          x: e.x + Math.cos(a) * 14,
+          y: e.y + Math.sin(a) * 14,
+          vx: Math.cos(a) * 102,
+          vy: Math.sin(a) * 102,
+          r: 5,
+          damage: Math.round(e.damage * 0.85),
+          life: 1.8,
+          color: '#ff9642',
+        });
+      }
+      if (dist(e.x, e.y, p.x, p.y) <= 72 + p.r) p.takeDamage(e.damage, engine);
+      e.state = 'chase';
+      e.timer = 1.6;
+    }
+  } else if (e.state === 'cross_charge') {
+    e.timer -= dt;
+    if (e.timer <= 0) {
+      engine.audio.playNova();
+      engine.addShake(5.5);
+      for (const ln of e.laserLines) {
+        const a = Math.atan2(ln.y2 - ln.y1, ln.x2 - ln.x1);
+        const len = dist(ln.x1, ln.y1, ln.x2, ln.y2);
+        engine.fireEnemyLaser(ln.x1, ln.y1, a, len, e.damage, '#ff6e2a');
+      }
+      e.laserLines = [];
+      e.state = 'chase';
+      e.timer = 1.5;
+    }
+  } else if (e.state === 'lunge_charge') {
+    e.timer -= dt;
+    if (e.timer > 0.2) {
+      e.dashDirX = Math.cos(toPlayer);
+      e.dashDirY = Math.sin(toPlayer);
+    }
+    if (e.timer <= 0) {
+      e.state = 'lunge';
+      e.timer = 0.34;
+      e.vx = e.dashDirX * 245;
+      e.vy = e.dashDirY * 245;
+      engine.audio.playHammerSlam(2);
+    }
+  } else if (e.state === 'lunge') {
+    e.timer -= dt;
+    if (e.timer <= 0) {
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        engine.enemyProjectiles.push({
+          kind: 'shard',
+          x: e.x,
+          y: e.y,
+          vx: Math.cos(a) * 95,
+          vy: Math.sin(a) * 95,
+          r: 4,
+          damage: Math.round(e.damage * 0.72),
+          life: 1.4,
+          color: '#ffd566',
+        });
+      }
+      e.bossLungeCount -= 1;
+      if (e.bossLungeCount > 0) {
+        e.state = 'lunge_charge';
+        e.timer = 0.45;
+        e.vx = 0;
+        e.vy = 0;
+      } else {
+        e.state = 'chase';
+        e.timer = 1.6;
+      }
+    }
+  }
+}
+
 export function renderEnemyTelegraphs(ctx, e, time) {
   if (e.dead) return;
   ctx.save();
@@ -727,6 +849,29 @@ export function renderEnemyTelegraphs(ctx, e, time) {
       ctx.stroke();
     }
     ctx.setLineDash([]);
+  } else if (e.type === 'obsidian_colossus') {
+    if (e.state === 'slam_charge') {
+      const f = 1 - e.timer / 0.78;
+      ctx.strokeStyle = '#ff6e2a';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(Math.round(e.x), Math.round(e.y), 72, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(Math.round(e.x), Math.round(e.y), 72 * f, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (e.state === 'cross_charge') {
+      ctx.strokeStyle = '#ff6e2a';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 3]);
+      for (const ln of e.laserLines) {
+        ctx.beginPath();
+        ctx.moveTo(ln.x1, ln.y1);
+        ctx.lineTo(ln.x2, ln.y2);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+    }
   }
 
   ctx.restore();

@@ -4,12 +4,17 @@ import {
   VIEW_W, VIEW_H, WORLD_W, WORLD_H, FIXED_DT, WALL_THICK,
   clamp, lerp, dist, randRange, randChoice, segmentIntersectsCircle,
 } from './palette.js';
-import { Arena } from './arena.js';
+import { Arena, DOOR_POS } from './arena.js';
 import { Player } from './player.js';
 import { EffectsManager } from './effects.js';
 import { createEnemy, updateEnemy, renderEnemy, renderEnemyTelegraphs } from './enemies.js';
 import { rollRelicChoices } from './relics.js';
 import { drawSprite } from './sprites.js';
+import {
+  generateFloor, getRoomById, getReachableRoomIds,
+  randomRunSeed, formatSeed, ROOM_TYPES,
+} from './dungeon.js';
+import { loadMeta, saveMeta, applyMetaToPlayer, getMerchantOffers } from './meta.js';
 
 export class GameEngine {
   constructor(canvas, sprites, audio, callbacks, opts = {}) {
@@ -34,6 +39,20 @@ export class GameEngine {
     this.selectedWeapon = 'sword';
     this.player = new Player(WORLD_W / 2, WORLD_H / 2 + 64, sprites, this.selectedWeapon);
     this.miniCtx = null;
+    this.dungeonCtx = null;
+    this.meta = loadMeta();
+
+    // V3 Procedural Dungeon state
+    this.runSeed = randomRunSeed();
+    this.floorNum = 1;
+    this.floor = null;
+    this.currentRoom = null;
+    this.roomsCleared = 0;
+    this.doorCooldown = 0;
+    this.transitionAlpha = 0;
+    this.roomClearedNotified = false;
+    this.nearPrompt = null;
+    this.playerFireTick = 0;
 
     // Respect prefers-reduced-motion live
     this.motionQuery = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
@@ -106,6 +125,12 @@ export class GameEngine {
     this.miniCtx.imageSmoothingEnabled = false;
   }
 
+  setDungeonMapCanvas(canvas) {
+    if (!canvas) return;
+    this.dungeonCtx = canvas.getContext('2d');
+    this.dungeonCtx.imageSmoothingEnabled = false;
+  }
+
   startLoop() {
     this.lastFrame = performance.now();
     const tick = (now) => {
@@ -145,6 +170,9 @@ export class GameEngine {
     this.pendingBossBonus = false;
     this.accumulator = 0;
 
+    this.runSeed = randomRunSeed();
+    this.floorNum = 1;
+    this.roomsCleared = 0;
     this.wave = 1;
     this.score = 0;
     this.kills = 0;
@@ -153,15 +181,223 @@ export class GameEngine {
     this.hitstop = 0;
     this.shake = 0;
     this.flashAlpha = 0;
+    this.doorCooldown = 0.6;
+    this.transitionAlpha = 0.9;
 
-    this.arena.generate(1);
-    this.player = new Player(WORLD_W / 2, WORLD_H / 2, this.sprites, this.selectedWeapon);
+    this.player = new Player(WORLD_W / 2, WORLD_H / 2 + 48, this.sprites, this.selectedWeapon);
+    applyMetaToPlayer(this.player, this.meta);
+    if ((this.meta.upgrades.greed || 0) >= 3) {
+      this.pendingRelicDrafts += 1;
+    }
+
+    this.floor = generateFloor(this.floorNum, this.runSeed);
+    this.enterRoom(this.floor.startRoomId, 'S');
+    this.state = 'playing';
+    this.cb.onHudUpdate(this._getHudSnapshot());
+  }
+
+  enterRoom(roomId, entrySide = 'S') {
+    const room = getRoomById(this.floor, roomId);
+    if (!room) return;
+
+    this.currentRoom = room;
+    room.visited = true;
+    this.roomClearedNotified = !!room.cleared;
+    this.doorCooldown = 0.65;
+    this.transitionAlpha = 1;
+    this.nearPrompt = null;
+
+    this.enemies = [];
+    this.playerProjectiles = [];
+    this.enemyProjectiles = [];
+    this.pickups = [];
+    this.spawnQueue = [];
+    this.effects.clear();
+
+    this.arena.generateRoom(room, this.floorNum, this.player.mods.extraCrystals || 0);
+
+    // Place player safely at entrance opposite the door taken
+    const entry = DOOR_POS[entrySide] || DOOR_POS.S;
+    this.player.x = entry.entryX;
+    this.player.y = entry.entryY;
+    this.player.vx = 0;
+    this.player.vy = 0;
+    this.player.lungeVx = 0;
+    this.player.lungeVy = 0;
+
     this.camX = this.player.x - VIEW_W / 2;
     this.camY = this.player.y - VIEW_H / 2;
+    this.audio.playRoomEnter();
 
-    this.state = 'playing';
-    this._startWave(1);
-    this.cb.onHudUpdate(this._getHudSnapshot());
+    // Populate room encounters
+    const isPeaceful = room.type === 'treasure' || room.type === 'shrine';
+    if (isPeaceful || room.cleared) {
+      room.cleared = true;
+      this.roomClearedNotified = true;
+      this.arena.openAllDoors();
+      this.cb.onRoomClear(false);
+    } else {
+      const diffWave = (this.floorNum - 1) * 3 + room.depth + 1;
+      this.wave = diffWave;
+      this.spawnQueue = this._buildRoomQueue(room, this.floorNum);
+      this.spawnTimer = 0.35;
+      this.cb.onRoomClear(false);
+      if (room.type === 'boss') {
+        this.audio.playBossRoar();
+      }
+    }
+
+    const rt = ROOM_TYPES[room.type] || ROOM_TYPES.combat;
+    this.cb.onWaveToast(
+      this.floorNum,
+      `${this.arena.biome.name} · ${rt.label}`,
+      room.type === 'boss',
+      this._getFloorBossName()
+    );
+  }
+
+  _getFloorBossName() {
+    const idx = (this.floorNum - 1) % 3;
+    if (idx === 0) return 'Arconte das Cinzas';
+    if (idx === 1) return 'Colosso de Obsidiana';
+    return 'Tecelão do Abismo';
+  }
+
+  _getFloorBossType() {
+    const idx = (this.floorNum - 1) % 3;
+    if (idx === 0) return 'ashen_archon';
+    if (idx === 1) return 'obsidian_colossus';
+    return 'void_weaver';
+  }
+
+  _buildRoomQueue(room, floorNum) {
+    const q = [];
+    if (room.type === 'boss') {
+      q.push({ type: this._getFloorBossType(), elite: null });
+      const escortCount = Math.min(4, 2 + Math.floor(floorNum / 2));
+      for (let i = 0; i < escortCount; i++) {
+        q.push({ type: i % 2 === 0 ? 'ember_mite' : 'spore_weaver', elite: null });
+      }
+      return q;
+    }
+
+    let total = 5 + floorNum * 2 + room.depth;
+    if (room.type === 'elite') total = Math.max(4, total - 1);
+    if (room.type === 'challenge') total += 3;
+
+    const pool = ['ember_mite', 'spore_weaver'];
+    if (floorNum >= 1 && room.depth >= 1) pool.push('fission_ooze', 'prism_sentinel');
+    if (floorNum >= 2 || room.depth >= 2) pool.push('bramble_golem', 'rift_blinker');
+    if (floorNum >= 2 || room.depth >= 3) pool.push('bell_acolyte');
+
+    for (let i = 0; i < total; i++) {
+      let type = randChoice(pool);
+      if (room.depth === 0 && i === 0) type = 'ember_mite';
+      else if (room.depth === 0 && i === 1) type = 'spore_weaver';
+      let elite = null;
+      if (room.type === 'elite' && i < 2) {
+        elite = i === 0 ? 'igneo' : 'sombrio';
+      } else if (room.type === 'challenge' && i === 0) {
+        elite = 'igneo';
+      } else if (floorNum >= 2 && Math.random() < 0.16) {
+        elite = Math.random() < 0.5 ? 'igneo' : 'sombrio';
+      }
+      q.push({ type, elite });
+    }
+    return q;
+  }
+
+  _onRoomCleared() {
+    if (!this.currentRoom || this.roomClearedNotified) return;
+    this.currentRoom.cleared = true;
+    this.roomClearedNotified = true;
+    this.roomsCleared += 1;
+    this.arena.openAllDoors();
+    this.audio.playDoorOpen();
+
+    if (this.player.mods.healOnClear > 0) {
+      this.player.heal(this.player.mods.healOnClear, this.effects);
+    }
+
+    if (this.currentRoom.type === 'elite' && !this.currentRoom.chestOpened) {
+      this.arena.chest = { x: WORLD_W / 2, y: WORLD_H / 2, opened: false, r: 12 };
+      this.arena.revision += 1; // rebuild 3D chest
+    }
+
+    if (this.currentRoom.type === 'boss') {
+      this.pendingBossBonus = true;
+      this.score += Math.round(250 * this.player.mods.soulMult);
+      this.cb.onRoomClear(true, 'PORTAL DO ANDAR ABERTO');
+    } else {
+      this.cb.onRoomClear(true, 'SALA LIMPA — ESCOLHA UMA PORTA');
+    }
+  }
+
+  tryInteract() {
+    if (this.state !== 'playing' || !this.nearPrompt) return false;
+    const p = this.player;
+    if (this.nearPrompt.kind === 'chest' && this.arena.chest && !this.arena.chest.opened) {
+      this.arena.chest.opened = true;
+      this.currentRoom.chestOpened = true;
+      this.audio.playChestOpen();
+      this.effects.spawnParticles(this.arena.chest.x, this.arena.chest.y, 18, {
+        colors: ['#ffd978', '#fff8d4', '#4ce6e6'],
+        speedMin: 35, speedMax: 110,
+      });
+      this._openRelicDraft(true);
+      return true;
+    }
+    if (this.nearPrompt.kind === 'shrine' && this.arena.shrine && !this.arena.shrine.used) {
+      this.arena.shrine.used = true;
+      this.currentRoom.shrineUsed = true;
+      this.audio.playLevelUp();
+      p.heal(Math.round(p.maxHp * 0.6), this.effects);
+      p.energy = p.maxEnergy;
+      this.effects.spawnRing(this.arena.shrine.x, this.arena.shrine.y, 48, '#52f08e', 0.4, 3);
+      this.effects.spawnText(p.x, p.y - 16, 'VIGOR RESTAURADO', '#52f08e');
+      return true;
+    }
+    if (this.nearPrompt.kind === 'merchant' && this.arena.merchant) {
+      if (!this.currentRoom.shopOffers) {
+        this.currentRoom.shopOffers = getMerchantOffers(this.floorNum);
+      }
+      this.state = 'shop';
+      this.clearInputs();
+      this.cb.onOpenShop(this.currentRoom.shopOffers, this.score);
+      return true;
+    }
+    return false;
+  }
+
+  buyShopOffer(offer) {
+    if (!offer || offer.purchased || this.score < offer.cost) return false;
+    this.score -= offer.cost;
+    offer.purchased = true;
+    this.audio.playShopBuy();
+
+    if (offer.id === 'elixir') {
+      this.player.heal(50, this.effects);
+    } else if (offer.id === 'whetstone') {
+      this.player.mods.damageMult += 0.15;
+      this.effects.spawnText(this.player.x, this.player.y - 16, '+15% DANO', '#ffd978');
+    } else if (offer.id === 'chalice') {
+      this.player.maxHp += 25;
+      this.player.heal(25, this.effects);
+    } else if (offer.id === 'relic_tome') {
+      this.cb.onCloseShop();
+      this._openRelicDraft(false);
+      return true;
+    }
+    this.cb.onOpenShop(this.currentRoom.shopOffers, this.score);
+    return true;
+  }
+
+  closeShop() {
+    if (this.state === 'shop') {
+      this.state = 'playing';
+      this.lastFrame = performance.now();
+      this.cb.onHudUpdate(this._getHudSnapshot());
+    }
   }
 
   togglePause() {
@@ -211,6 +447,32 @@ export class GameEngine {
       else if (roll < 0.56) this._spawnPickup(u.x, u.y, 'soul', 40);
       else if (roll < 0.78) this._spawnPickup(u.x, u.y, 'xp', 14);
       else this._spawnPickup(u.x, u.y, 'heart', 14);
+    });
+
+    // Detonate volatile explosive crystals in chain reactions!
+    this.arena.damageCrystalsInRadius(x, y, radius, (c) => {
+      this.audio.playCrystalBoom();
+      this.addShake(6.2);
+      const blastR = 68 * (this.player.mods.crystalPower || 1);
+      const dmg = 58 * this.player.getDamageMultiplier() * (this.player.mods.crystalPower || 1);
+      this.effects.spawnRing(c.x, c.y, blastR, '#ff4fd8', 0.34, 5);
+      this.effects.spawnRing(c.x, c.y, blastR * 0.65, '#7ffafa', 0.24, 3);
+      this.effects.spawnDecal(c.x, c.y, 'scorch', 18, 10);
+      this.effects.spawnParticles(c.x, c.y, 20, {
+        colors: ['#ff4fd8', '#7ffafa', '#ffffff'],
+        speedMin: 45, speedMax: 150,
+      });
+      for (const e of this.enemies) {
+        if (e.dead) continue;
+        if (dist(c.x, c.y, e.x, e.y) <= blastR + e.r) {
+          const a = Math.atan2(e.y - c.y, e.x - c.x);
+          this.damageEnemy(e, dmg, {
+            kbX: Math.cos(a) * 190,
+            kbY: Math.sin(a) * 190,
+            color: '#ff9ef0',
+          });
+        }
+      }
     });
   }
 
@@ -311,7 +573,8 @@ export class GameEngine {
       color = null,
     } = opts;
 
-    const dmg = Math.max(1, Math.round(amount));
+    const dmgMult = (e.isBoss || e.elite) ? (1 + (this.player.mods.bossSlayer || 0)) : 1;
+    const dmg = Math.max(1, Math.round(amount * dmgMult));
     e.hp -= dmg;
     e.flashTimer = isDot ? 0.05 : 0.1;
 
@@ -356,7 +619,7 @@ export class GameEngine {
     e.dead = true;
     this.kills += 1;
     const comboMult = 1 + Math.min(2.0, this.combo * 0.04);
-    this.score += Math.round(e.score * comboMult);
+    this.score += Math.round(e.score * comboMult * (this.player.mods.soulMult || 1));
     this.player.addUltCharge(e.isBoss ? 40 : (e.elite ? 10 : 5.5));
     this.audio.playEnemyDeath();
     this.addShake(e.isBoss ? 10 : (e.type === 'bramble_golem' ? 4.2 : 2.3));
@@ -548,7 +811,8 @@ export class GameEngine {
   }
 
   _openRelicDraft(isBossAltar = false) {
-    const choices = rollRelicChoices(this.player, 3, isBossAltar);
+    const luckLvl = (this.meta && this.meta.upgrades.luck) || 0;
+    const choices = rollRelicChoices(this.player, 3, isBossAltar, luckLvl);
     if (choices.length === 0) {
       // Fallback if maxed out: heal & bonus score
       this.player.heal(35, this.effects);
@@ -580,19 +844,29 @@ export class GameEngine {
   _triggerGameOver() {
     this.state = 'gameover';
     this.clearInputs();
+    const soulsBanked = Math.round(this.score * 0.55);
+    this.meta.souls += soulsBanked;
+    this.meta.totalRuns += 1;
+    if (this.floorNum > this.meta.bestFloor) this.meta.bestFloor = this.floorNum;
+    saveMeta(this.meta);
+
     let newRecord = false;
     if (this.score > this.bestScore) {
       this.bestScore = this.score;
       localStorage.setItem('brasa_best_score', String(this.bestScore));
       newRecord = true;
     }
-    if (this.wave > this.bestWave) {
-      this.bestWave = this.wave;
+    if (this.floorNum > this.bestWave) {
+      this.bestWave = this.floorNum;
       localStorage.setItem('brasa_best_wave', String(this.bestWave));
       newRecord = true;
     }
     this.cb.onGameOver({
-      wave: this.wave,
+      wave: this.floorNum,
+      roomsCleared: this.roomsCleared,
+      runSeed: formatSeed(this.runSeed),
+      soulsBanked,
+      totalSouls: this.meta.souls,
       score: this.score,
       kills: this.kills,
       relics: this.player.relicOrder,
@@ -633,9 +907,11 @@ export class GameEngine {
 
     if (this.state !== 'playing') return;
 
-    // Decay flash & shake even during hitstop
+    // Decay flash, shake & room fade curtain
     if (this.flashAlpha > 0) this.flashAlpha = Math.max(0, this.flashAlpha - dt * 2.4);
     if (this.shake > 0) this.shake = Math.max(0, this.shake - dt * 24);
+    if (this.transitionAlpha > 0) this.transitionAlpha = Math.max(0, this.transitionAlpha - dt * 2.6);
+    if (this.doorCooldown > 0) this.doorCooldown -= dt;
 
     if (this.hitstop > 0) {
       this.hitstop -= dt;
@@ -666,27 +942,39 @@ export class GameEngine {
     // Update player
     this.player.update(dt, this.input, this);
 
-    // Standing on slowing slime or burning fire decals
+    // Standing on slowing slime, burning enemy fire, or player fire trail (Passo Flamejante)
+    this.playerFireTick -= dt;
     for (const d of this.effects.decals) {
       if (d.kind === 'slime' && dist(this.player.x, this.player.y, d.x, d.y) <= d.radius) {
         this.player.slowTimer = Math.max(this.player.slowTimer, 0.25);
-      } else if (d.kind === 'fire' && dist(this.player.x, this.player.y, d.x, d.y) <= d.radius - 2) {
+      } else if (d.kind === 'fire' && this.player.dashTimer <= 0 && dist(this.player.x, this.player.y, d.x, d.y) <= d.radius - 2) {
         this.player.takeDamage(6, this);
+      } else if (d.kind === 'player_fire' && this.playerFireTick <= 0) {
+        for (const e of this.enemies) {
+          if (!e.dead && dist(e.x, e.y, d.x, d.y) <= d.radius + e.r) {
+            this.damageEnemy(e, 8 * this.player.getDamageMultiplier(), { isDot: true, color: '#ff9642', burn: 1 });
+          }
+        }
       }
     }
+    if (this.playerFireTick <= 0) this.playerFireTick = 0.35;
+
+    // Room environmental hazards (spike traps & lava pools)
+    this.arena.updateHazards(dt, this);
 
     // Spawn portals
     if (this.spawnQueue.length > 0) {
       this.spawnTimer -= dt;
       const aliveAndPending = this.enemies.length + this.arena.portals.length;
-      const cap = 10 + this.wave;
+      const cap = 10 + this.floorNum * 2;
       if (this.spawnTimer <= 0 && aliveAndPending < cap) {
         const next = this.spawnQueue.shift();
-        const pt = (next.type === 'ashen_archon' || next.type === 'void_weaver')
-          ? { x: WORLD_W / 2, y: 108 }
+        const isBoss = next.type === 'ashen_archon' || next.type === 'void_weaver' || next.type === 'obsidian_colossus';
+        const pt = isBoss
+          ? { x: WORLD_W / 2, y: 112 }
           : this.arena.findOpenSpawnPoint(this.player.x, this.player.y, 76);
-        this.arena.queuePortal(pt.x, pt.y, next.type, next.elite, (next.type === 'ashen_archon' || next.type === 'void_weaver') ? 1.25 : 0.9);
-        this.spawnTimer = randRange(0.45, 0.95);
+        this.arena.queuePortal(pt.x, pt.y, next.type, next.elite, isBoss ? 1.25 : 0.9);
+        this.spawnTimer = randRange(0.45, 0.9);
       }
     }
 
@@ -753,12 +1041,42 @@ export class GameEngine {
       return;
     }
 
-    // Wave clear -> next wave
+    // Room clear check -> open doors & spawn rewards
     if (this.spawnQueue.length === 0 && this.arena.portals.length === 0 && this.enemies.length === 0) {
-      this.waveClearDelay += dt;
-      if (this.waveClearDelay >= 1.35) {
-        this._startWave(this.wave + 1);
+      if (!this.roomClearedNotified) {
+        this._onRoomCleared();
       }
+    }
+
+    // Check open doorway triggers & Boss Floor Descent Portal
+    if (this.doorCooldown <= 0) {
+      for (const dr of this.arena.doors) {
+        if (!dr.open) continue;
+        if (dist(this.player.x, this.player.y, dr.x, dr.y) < 26) {
+          const opp = dr.dir === 'W' ? 'E' : (dr.dir === 'E' ? 'W' : 'S');
+          this.enterRoom(dr.targetId, opp);
+          return;
+        }
+      }
+      if (this.arena.floorPortal && this.arena.floorPortal.active) {
+        if (dist(this.player.x, this.player.y, this.arena.floorPortal.x, this.arena.floorPortal.y) < 24) {
+          this.floorNum += 1;
+          this.floor = generateFloor(this.floorNum, this.runSeed);
+          this.audio.playLevelUp();
+          this.enterRoom(this.floor.startRoomId, 'S');
+          return;
+        }
+      }
+    }
+
+    // Check proximity interactable prompt (Chest / Campfire / Merchant)
+    this.nearPrompt = null;
+    if (this.arena.chest && !this.arena.chest.opened && dist(this.player.x, this.player.y, this.arena.chest.x, this.arena.chest.y) < 34) {
+      this.nearPrompt = { kind: 'chest', label: '[F] Abrir Baú', x: this.arena.chest.x, y: this.arena.chest.y };
+    } else if (this.arena.shrine && !this.arena.shrine.used && dist(this.player.x, this.player.y, this.arena.shrine.x, this.arena.shrine.y) < 36) {
+      this.nearPrompt = { kind: 'shrine', label: '[F] Descansar (+60% PV)', x: this.arena.shrine.x, y: this.arena.shrine.y };
+    } else if (this.arena.merchant && dist(this.player.x, this.player.y, this.arena.merchant.x, this.arena.merchant.y) < 38) {
+      this.nearPrompt = { kind: 'merchant', label: '[F] Mercador das Cinzas', x: this.arena.merchant.x, y: this.arena.merchant.y };
     }
 
     // Throttled DOM HUD refresh (~20 Hz)
@@ -971,8 +1289,9 @@ export class GameEngine {
     if (this.renderer3d) {
       this.renderer3d.render(this);
       this._renderOverlay2D();
-      if (this.state === 'playing' && this.miniCtx) {
-        this._renderMinimap(this.miniCtx);
+      if (this.state === 'playing') {
+        if (this.miniCtx) this._renderMinimap(this.miniCtx);
+        if (this.dungeonCtx) this._renderDungeonMap(this.dungeonCtx);
       }
       return;
     }
@@ -1122,6 +1441,59 @@ export class GameEngine {
       }
     }
 
+    // Projected door labels when room is cleared & [F] interact prompt
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = 'bold 7px "Silkscreen", monospace';
+    for (const dr of this.arena.doors) {
+      if (!dr.open) continue;
+      const pt = this.renderer3d.worldToOverlay(dr.x, dr.y, 2.75, VIEW_W, VIEW_H);
+      if (!pt) continue;
+      const rt = ROOM_TYPES[dr.targetType] || ROOM_TYPES.combat;
+      const arrow = dr.dir === 'W' ? '← ' : (dr.dir === 'E' ? '→ ' : '↑ ');
+      const txt = `${arrow}${rt.short}`;
+      const rx = Math.round(clamp(pt.x, 32, VIEW_W - 32));
+      const ry = Math.round(clamp(pt.y, 28, VIEW_H - 28));
+      ctx.fillStyle = '#0c0812';
+      ctx.fillText(txt, rx + 1, ry + 1);
+      ctx.fillStyle = rt.color;
+      ctx.fillText(txt, rx, ry);
+    }
+    if (this.arena.floorPortal && this.arena.floorPortal.active) {
+      const pt = this.renderer3d.worldToOverlay(this.arena.floorPortal.x, this.arena.floorPortal.y, 1.8, VIEW_W, VIEW_H);
+      if (pt) {
+        const txt = `ANDAR ${this.floorNum + 1} ↓`;
+        ctx.fillStyle = '#0c0812';
+        ctx.fillText(txt, Math.round(pt.x) + 1, Math.round(pt.y) + 1);
+        ctx.fillStyle = '#ffd978';
+        ctx.fillText(txt, Math.round(pt.x), Math.round(pt.y));
+      }
+    }
+    if (this.nearPrompt) {
+      const pt = this.renderer3d.worldToOverlay(this.nearPrompt.x, this.nearPrompt.y, 2.1, VIEW_W, VIEW_H);
+      if (pt) {
+        const rx = Math.round(clamp(pt.x, 48, VIEW_W - 48));
+        const ry = Math.round(clamp(pt.y, 28, VIEW_H - 34));
+        ctx.fillStyle = 'rgba(12, 8, 18, 0.85)';
+        ctx.fillRect(rx - 44, ry - 7, 88, 14);
+        ctx.strokeStyle = '#ffd978';
+        ctx.strokeRect(rx - 44, ry - 7, 88, 14);
+        ctx.fillStyle = '#ffe89e';
+        ctx.fillText(this.nearPrompt.label, rx, ry);
+      }
+    }
+    ctx.restore();
+
+    // Room transition fade curtain
+    if (this.transitionAlpha > 0) {
+      ctx.save();
+      ctx.globalAlpha = clamp(this.transitionAlpha, 0, 1);
+      ctx.fillStyle = '#07050b';
+      ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+      ctx.restore();
+    }
+
     // Projected floating damage numbers (crisp outlined pixel font!)
     ctx.save();
     ctx.textAlign = 'center';
@@ -1196,6 +1568,56 @@ export class GameEngine {
     // Player
     mctx.fillStyle = '#ffffff';
     mctx.fillRect(Math.round(this.player.x * sx) - 1, Math.round(this.player.y * sy) - 1, 2, 2);
+  }
+
+  _renderDungeonMap(dctx) {
+    if (!this.floor) return;
+    const w = dctx.canvas.width;
+    const h = dctx.canvas.height;
+    dctx.fillStyle = '#0d0914';
+    dctx.fillRect(0, 0, w, h);
+
+    const padX = 10;
+    const padY = 7;
+    const usableW = w - padX * 2;
+    const usableH = h - padY * 2;
+    const pos = (n) => ({
+      x: Math.round(padX + n.nx * usableW),
+      y: Math.round(padY + n.ny * usableH),
+    });
+
+    // Edges
+    dctx.strokeStyle = '#473a61';
+    dctx.lineWidth = 1;
+    for (const n of this.floor.nodes) {
+      const a = pos(n);
+      for (const dr of n.doors) {
+        const target = getRoomById(this.floor, dr.targetId);
+        if (!target) continue;
+        const b = pos(target);
+        dctx.beginPath();
+        dctx.moveTo(a.x, a.y);
+        dctx.lineTo(b.x, b.y);
+        dctx.stroke();
+      }
+    }
+
+    // Nodes
+    const reach = getReachableRoomIds(this.floor, this.currentRoom?.id);
+    for (const n of this.floor.nodes) {
+      const p = pos(n);
+      const rt = ROOM_TYPES[n.type] || ROOM_TYPES.combat;
+      const isCurrent = this.currentRoom && n.id === this.currentRoom.id;
+      const sz = n.type === 'boss' ? 5 : 4;
+      dctx.fillStyle = isCurrent
+        ? '#ffffff'
+        : (n.visited ? '#574a75' : (reach.has(n.id) ? rt.color : '#2c243d'));
+      dctx.fillRect(p.x - Math.floor(sz / 2), p.y - Math.floor(sz / 2), sz, sz);
+      if (isCurrent || (reach.has(n.id) && Math.floor(this.time * 4) % 2 === 0)) {
+        dctx.strokeStyle = isCurrent ? '#ffd978' : rt.color;
+        dctx.strokeRect(p.x - 3, p.y - 3, 6, 6);
+      }
+    }
   }
 
   _renderProjectiles(ctx) {
@@ -1296,8 +1718,13 @@ export class GameEngine {
       xp: this.player.xp,
       xpToNext: this.player.xpToNext,
       level: this.player.level,
-      wave: this.wave,
+      wave: this.floorNum,
+      floorNum: this.floorNum,
+      runSeed: formatSeed(this.runSeed),
+      layoutName: this.arena.layoutName,
+      roomTypeLabel: (ROOM_TYPES[this.currentRoom?.type] || ROOM_TYPES.combat).label,
       biomeName: this.arena.biome.name,
+      hasInteract: !!this.nearPrompt,
       remaining: this.enemies.length + this.spawnQueue.length + this.arena.portals.length,
       score: this.score,
       combo: this.combo,

@@ -93,6 +93,12 @@ export class Player {
       shadowEcho: 0,
       ultChargeMult: 1,
       incandescentShield: 0,
+      soulMult: 1,
+      healOnClear: 0,
+      dashFire: 0,
+      extraCrystals: 0,
+      crystalPower: 1,
+      bossSlayer: 0,
     };
   }
 
@@ -696,6 +702,9 @@ export class Player {
         this.afterimageTimer = 0.032;
         const fi = Math.floor(this.animTime * 10) % this.sprites.hero.length;
         engine.effects.spawnAfterimage(this.sprites.hero[fi], this.x, this.y, this.facingLeft);
+        if (this.mods.dashFire > 0) {
+          engine.effects.spawnDecal(this.x, this.y + 4, 'player_fire', 11, 2.8 + this.mods.dashFire * 0.8);
+        }
       }
 
       // Pass-through dash damage & smash urns

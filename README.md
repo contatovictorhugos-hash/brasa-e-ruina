@@ -1,12 +1,16 @@
-# BRASA & RUÍNA (HD-2D)
+# BRASA & RUÍNA V3 (HD-2D Procedural Roguelike)
 
-Roguelike de ação **HD-2D / 2.5D** em **Three.js + Vite**: arena 3D real com iluminação dinâmica de tochas, sombras suaves, pós-processamento Bloom (`UnrealBloomPass`), efeitos de combate em 3D e sprites pixel art 16-bit nítidos (`NearestFilter`) como *billboards*.
+Roguelike de ação **HD-2D / 2.5D** em **Three.js + Vite** com **masmorras procedurais ramificadas por seed**, arena 3D real, iluminação dinâmica de tochas, sombras suaves, pós-processamento Bloom (`UnrealBloomPass`), sprites pixel art 16-bit nítidos (`NearestFilter`) e progressão permanente (**Altar das Almas**).
 
-## Destaques HD-2D
-- **Arena 3D real:** piso em pedra com medalhão rúnico, paredes extrudadas, estandartes suspensos, pilares esculpidos multi-nível com sombras (`PCFSoftShadowMap`) e urnas destrutíveis.
-- **Iluminação e pós-processamento:** braseiros com `PointLight` oscilante, luz de lanterna acoplada ao herói, névoa atmosférica (`FogExp2`) e **Bloom HDR** alternável no HUD (`✦`).
-- **Mira 3D precisa:** *raycasting* no plano do chão para o retículo e ataques direcionais.
-- **Overlay pixel projetado:** números de dano, barras de vida e setas direcionais fora da tela projetados do espaço 3D para máxima nitidez.
+## Novidades da V3
+- **Masmorras procedurais únicas por partida:** cada descida gera uma **seed** própria e um grafo ramificado de **9 salas por andar** (`Combate`, `Elite`, `Tesouro`, `Santuário`, `Desafio` e `Chefe`), com **mapa do andar** ao vivo ao lado do minimapa.
+- **8 arquiteturas procedurais de sala:** *Salão dos Pilares*, *Corredor em Cruz*, *Fosso de Brasa*, *Câmara das Estacas*, *Bastião Gêmeo*, *Claustro Circular*, *Galeria dos Braseiros* e *Ruína Quebrada*.
+- **Portas 3D interativas:** arcos de pedra com barras vermelhas durante o combate que se abrem em portais luminosos com rótulos projetados (`← TESOURO`, `↑ CHEFE`, `→ SANTUÁRIO`) ao limpar a sala.
+- **3 perigos ambientais:** poças de lava/vazio (que podem ser atravessadas com `Passo Fantasma`), armadilhas de estacas 3D com aviso e **Cristais Voláteis** explosivos em reação em cadeia.
+- **Salas especiais:** *Câmara do Tesouro* (Baú de Relíquia) e *Santuário das Cinzas* (Fogueira curativa + **Mercador das Cinzas**).
+- **Altar das Almas (meta-progressão):** banco permanente de Almas salvo em `localStorage` com 6 melhorias permanentes.
+- **3º Chefe:** **Colosso de Obsidiana** (esmagamento vulcânico, cruz de magma e investidas sísmicas), rotacionando com *Arconte das Cinzas* e *Tecelão do Abismo*.
+- **20 Relíquias** (4 novas na V3: *Bolsa do Andarilho*, *Passo Flamejante*, *Cristalizador* e *Matador de Chefes*).
 
 ## Armas Iniciais
 - **Lâmina das Cinzas** — Equilibrada, corte giratório 360° e `Lâmina Lunar` (RMB).
@@ -18,22 +22,16 @@ Roguelike de ação **HD-2D / 2.5D** em **Three.js + Vite**: arena 3D real com i
 - `LMB` / `J`: Combo de 3 golpes
 - `RMB` / `K`: Ataque Especial (25 Energia)
 - `Espaço` / `Shift`: Passo Fantasma (avanço invulnerável)
-- `Q`: Nova de Chamas
-- `E`: Lanças Espectrais
-- `R`: Julgamento das Cinzas (Suprema)
+- `Q`: Nova de Chamas · `E`: Lanças Espectrais · `R`: Suprema
+- `F`: Interagir (Baú, Fogueira, Mercador)
 - `P` / `Esc`: Pausa · `M`: Som · `✦`: Bloom · `◎`: Controles de toque
-
-## Inimigos e Chefes
-- 7 inimigos únicos + mini-slime + inimigos Elite (*Ígneo* e *Sombrio*)
-- Chefes rotativos a cada 3 ondas: **Arconte das Cinzas** e **Tecelão do Abismo**
-- 16 relíquias divididas em *Comum*, *Rara* e *Lendária*
 
 ## Executar localmente
 ```bash
 npm install
 npm run dev
 ```
-Depois acesse `http://localhost:8765`. Para gerar o build de produção:
+Acesse `http://localhost:8765`. Build de produção:
 ```bash
 npm run build
 ```

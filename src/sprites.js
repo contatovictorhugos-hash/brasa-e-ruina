@@ -781,6 +781,216 @@ const VOID_WEAVER = [
   makeSprite(WEAVER_FRAME_1, WEAVER_PAL),
 ];
 
+// 10. BOSS 3: Colosso de Obsidiana (obsidian_colossus) - 32x32 molten basalt titan
+const COLOSSUS_PAL = {
+  k: O,
+  d: '#1b1621',
+  s: '#362e40',
+  l: '#5e526b',
+  h: '#8c7d9e',
+  r: '#8f1f14',
+  f: '#ff6e2a',
+  y: '#ffd566',
+  w: '#fff7d6',
+  g: '#c78c28',
+};
+
+const COLOSSUS_FRAME_0 = [
+  '........kkk..kkkkkk..kkk........',
+  '.......kfyk.kssllssk.kyfk.......',
+  '......kfyfkkslhhhhlsdkfyfk......',
+  '......kfkkssllssssllsskkfk......',
+  '....kkksslllssddddsslllsskkk....',
+  '...kssllhllssdywwydssllhllssk...',
+  '..kssllssllssdfyyfdssllssllssk..',
+  '.ksslssddssssssddssssssddsslssk.',
+  '.kslssffffssllhhhhllssffffsslsk.',
+  'ksslssfwyyfssllssllssfyywfsslssk',
+  'kslssdfyffsssdfwwfdsssffyfdsslsk',
+  'kslsssffffssdfywwyfdssffffssslsk',
+  'kssllssrrssdfyffffyfdssrrssllssk',
+  'kddllssssssdfyffffyfdssssssllddk',
+  'ksllssddssllssffffssllssddssllsk',
+  'ksslsdddssllsssrrsssllssdddslssk',
+  'kddssllssklssllssllsskssllssdddk',
+  '.kssllssk.kssllssllssk.kssllssk.',
+  '.kffyffk..kssllssllssk..kffyffk.',
+  '.kfywyfk..kddssddssddk..kfywyfk.',
+  '.kffrffk..kssll..llssk..kffrffk.',
+  '..kkkkk...kssll..llssk...kkkkk..',
+  '..........kssdd..ddssk..........',
+  '.........kssllk..kllssk.........',
+  '.........kssddk..kddssk.........',
+  '.........kssddk..kddssk.........',
+  '.........kddkdk..kdkddk.........',
+  '........kssllkk..kkllssk........',
+  '........kkkkkkk..kkkkkkk........',
+  '................................',
+  '................................',
+  '................................',
+];
+
+const COLOSSUS_FRAME_1 = [
+  '................................',
+  '........kkk..kkkkkk..kkk........',
+  '.......kyfk.kssllssk.kfyk.......',
+  '......kfyfkkslhhhhlsdkfyfk......',
+  '......kfkkssllssssllsskkfk......',
+  '....kkksslllssddddsslllsskkk....',
+  '...kssllhllssdywwydssllhllssk...',
+  '..kssllssllssdfyyfdssllssllssk..',
+  '.ksslssddssssssddssssssddsslssk.',
+  '.kslssffffssllhhhhllssffffsslsk.',
+  'ksslssfwyyfssllssllssfyywfsslssk',
+  'kslssdfyffsssdfwwfdsssffyfdsslsk',
+  'kslsssffffssdfywwyfdssffffssslsk',
+  'kssllssrrssdfyffffyfdssrrssllssk',
+  'kddllssssssdfyffffyfdssssssllddk',
+  'ksllssddssllssffffssllssddssllsk',
+  '.ksslsddssllsssrrsssllssddslssk.',
+  '.kddssllk.kssllssllssk.kllssddk.',
+  '.kffyffk..kssllssllssk..kffyffk.',
+  '.kfywyfk..kddssddssddk..kfywyfk.',
+  '.kffrffk..kssll..llssk..kffrffk.',
+  '..kkkkk...kssdd..ddssk...kkkkk..',
+  '..........kssll..llssk..........',
+  '.........kssddk..kddssk.........',
+  '.........kssddk..kllssk.........',
+  '.........kssllk..kddssk.........',
+  '........kssllkk..kdkddk.........',
+  '........kkkkkkk..kkllssk........',
+  '.................kkkkkkk........',
+  '................................',
+  '................................',
+  '................................',
+];
+
+const OBSIDIAN_COLOSSUS = [
+  makeSprite(COLOSSUS_FRAME_0, COLOSSUS_PAL),
+  makeSprite(COLOSSUS_FRAME_1, COLOSSUS_PAL),
+];
+
+// ============================================================
+// V3 ROOM PROPS: Chest, Merchant, Campfire, Crystal
+// ============================================================
+const CHEST_PAL = {
+  k: O,
+  d: '#402116',
+  w: '#783f22',
+  l: '#a85f32',
+  g: '#c78c28',
+  y: '#ffe078',
+  h: '#fff9d6',
+  c: '#4ce6e6',
+};
+const CHEST_CLOSED = makeSprite([
+  '..kkkkkkkkkkkk..',
+  '.kggggggggggggk.',
+  'kgwwwwwyywwwwwgk',
+  'kglllllhylllllgk',
+  'kggggggyyggggggk',
+  'kdddddkhhkdddddk',
+  'kgwwwwwyywwwwwgk',
+  'kgwwwwwggwwwwwgk',
+  'kgdddddggdddddgk',
+  'kgwwwwwggwwwwwgk',
+  '.kggggggggggggk.',
+  '..kkkkkkkkkkkk..',
+], CHEST_PAL);
+
+const CHEST_OPEN = makeSprite([
+  '..kkkkkkkkkkkk..',
+  '.kggggggggggggk.',
+  'kgdddddhhdddddgk',
+  'kgwcccchhccccwgk',
+  'kgwcyyyhhyyycwgk',
+  'kggggggggggggggk',
+  'kddddddggddddddk',
+  'kgwwwwwyywwwwwgk',
+  'kgwwwwwggwwwwwgk',
+  'kgdddddggdddddgk',
+  '.kggggggggggggk.',
+  '..kkkkkkkkkkkk..',
+], CHEST_PAL);
+
+const MERCHANT_PAL = {
+  k: O,
+  d: '#192638',
+  b: '#2c4666',
+  l: '#4e759e',
+  g: '#c78c28',
+  y: '#ffe078',
+  c: '#4ce6e6',
+  w: '#e8ffff',
+  e: '#7ffafa',
+};
+const MERCHANT_SPRITE = makeSprite([
+  '.....kkkkkk.....',
+  '...kkbbbbbbkk...',
+  '..kbbllbbllbbk..',
+  '..kbddddddddbk..',
+  '..kbdeeddeedbk..',
+  '..kbbddddddbbk..',
+  '...kkggggggkk...',
+  '..kbbllggllbbk..',
+  '.kbbkbbggbbkggk.',
+  '.kbbkbbggbbkcyk.',
+  '.kbdkbbggbbkwck.',
+  '..k.kbbggbbkcck.',
+  '....kbbbbbbkggk.',
+  '....kddbbddk.k..',
+  '....kddkkddk....',
+  '....kkk..kkk....',
+], MERCHANT_PAL);
+
+const CAMPFIRE_FRAMES = [
+  makeSprite([
+    '.......kk.......',
+    '......kfk.......',
+    '.....kfyk.......',
+    '....kfwyyk......',
+    '...krfwyyfrk....',
+    '..krffyyyyfrk...',
+    '..krrffffffrk...',
+    '...krrffrfrk....',
+    '.kkdddddddddkk..',
+    'kbbwwkkwwkkwwbk.',
+    'kddbbwwbbwwbbdk.',
+    '.kddddddddddddk.',
+    '..kkkkkkkkkkkk..',
+  ], { k: O, r: '#cc2e2e', f: '#ff6e2a', y: '#ffd566', w: '#fff8d4', d: '#3d2218', b: '#6e3f27' }),
+  makeSprite([
+    '......kk........',
+    '.....kfk..k.....',
+    '....kfyfkfk.....',
+    '...kfwyyfyk.....',
+    '..krfwyyffrk....',
+    '..krffyyyyfrk...',
+    '..krrffffffrk...',
+    '...krrffrfrk....',
+    '.kkdddddddddkk..',
+    'kbbwwkkwwkkwwbk.',
+    'kddbbwwbbwwbbdk.',
+    '.kddddddddddddk.',
+    '..kkkkkkkkkkkk..',
+  ], { k: O, r: '#cc2e2e', f: '#ff6e2a', y: '#ffd566', w: '#fff8d4', d: '#3d2218', b: '#6e3f27' }),
+];
+
+const CRYSTAL_SPRITE = makeSprite([
+  '.....kk.....',
+  '....kwwk....',
+  '...kcwwck...',
+  '..kccmmcck..',
+  '.kcbmwwmbck.',
+  'kcbmmwwmmbck',
+  'kcbmccccmbck',
+  '.kbbmccbmbk.',
+  '.kddbbbbddk.',
+  '..kddbbddk..',
+  '...kddddk...',
+  '....kkkk....',
+], { k: O, w: '#ffffff', c: '#7ffafa', b: '#26baba', m: '#ff4fd8', d: '#164d6e' });
+
 // ============================================================
 // DESTRUCTIBLE URNS & WALL DECOR
 // ============================================================
@@ -1404,6 +1614,10 @@ const RELIC_ICONS = {
     '................',
     '................',
   ], { k: O, d: '#6e4513', g: '#d99a2e', y: '#ffe078', w: '#fffce0', f: '#ff6e2a', r: '#e03c4d' }),
+  fire_step: SKILL_ICONS.nova,
+  crystal_icon: CRYSTAL_SPRITE,
+  slayer: SKILL_ICONS.combo,
+  pouch: PICKUP_SOUL,
 };
 
 // ============================================================
@@ -1471,9 +1685,15 @@ export function initSprites() {
       mini_ooze: MINI_OOZE,
       ashen_archon: ASHEN_ARCHON,
       void_weaver: VOID_WEAVER,
+      obsidian_colossus: OBSIDIAN_COLOSSUS,
     },
     brazier: BRAZIER_FRAMES,
     urn: URN_SPRITE,
+    chestClosed: CHEST_CLOSED,
+    chestOpen: CHEST_OPEN,
+    merchant: MERCHANT_SPRITE,
+    campfire: CAMPFIRE_FRAMES,
+    crystal: CRYSTAL_SPRITE,
     wallBanner: WALL_BANNER,
     skullProp: SKULL_PROP,
     pickups: {

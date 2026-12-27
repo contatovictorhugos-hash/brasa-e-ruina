@@ -128,6 +128,11 @@ export function getBiomeForWave(wave) {
   return BIOMES[idx];
 }
 
+export function getBiomeForFloor(floor) {
+  const idx = (Math.max(1, floor) - 1) % BIOMES.length;
+  return BIOMES[idx];
+}
+
 export function clamp(v, min, max) {
   return v < min ? min : v > max ? max : v;
 }

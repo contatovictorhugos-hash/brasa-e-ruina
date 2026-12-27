@@ -8,6 +8,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { WORLD_W, WORLD_H, WALL_THICK, clamp, lerp, randRange } from './palette.js';
+import { ROOM_TYPES } from './dungeon.js';
 
 const SCALE = 1 / 16; // 16px = 1.0 Three.js world unit -> 40 x 26 arena
 const ARENA_W = WORLD_W * SCALE;
@@ -154,6 +155,13 @@ export class Renderer3D {
     this.arenaGroup = new THREE.Group();
     this.scene.add(this.arenaGroup);
     this.brazierRefs = [];
+    this.doorRefs = [];
+    this.spikeRefs = [];
+    this.crystalRefs = [];
+    this.chestRef = null;
+    this.shrineRef = null;
+    this.merchantRef = null;
+    this.floorPortalRef = null;
 
     this.entityGroup = new THREE.Group();
     this.scene.add(this.entityGroup);
@@ -175,6 +183,11 @@ export class Renderer3D {
       pickups: {},
       urn: toPixelTexture(this.sprites.urn.canvas),
       wallBanner: toPixelTexture(this.sprites.wallBanner.canvas),
+      chestClosed: toPixelTexture(this.sprites.chestClosed.canvas),
+      chestOpen: toPixelTexture(this.sprites.chestOpen.canvas),
+      merchant: toPixelTexture(this.sprites.merchant.canvas),
+      campfire: this.sprites.campfire.map((sp) => toPixelTexture(sp.canvas)),
+      crystal: toPixelTexture(this.sprites.crystal.canvas),
     };
 
     const pack = (sp) => ({
@@ -593,6 +606,13 @@ export class Renderer3D {
   rebuildArena(arena) {
     disposeGroup(this.arenaGroup);
     this.brazierRefs = [];
+    this.doorRefs = [];
+    this.spikeRefs = [];
+    this.crystalRefs = [];
+    this.chestRef = null;
+    this.shrineRef = null;
+    this.merchantRef = null;
+    this.floorPortalRef = null;
 
     const biome = arena.biome;
     const theme = makeBiomeHex(biome.id);
@@ -720,6 +740,218 @@ export class Renderer3D {
       this.brazierRefs.push({ light, flameMat, phase: b.phase, baseInt: 10.5 });
     }
 
+    // 6. 3D Lava / Void Pools
+    const lavaCol = biome.id === 'sanctum' ? 0x6f2cff : 0xff4c1a;
+    const lavaRimCol = biome.id === 'sanctum' ? 0xc48aff : 0xffb347;
+    const lavaMat = new THREE.MeshBasicMaterial({ color: lavaCol });
+    const lavaRimMat = new THREE.MeshBasicMaterial({ color: lavaRimCol, transparent: true, opacity: 0.72 });
+    for (const lv of arena.lavaPools) {
+      const lw = lv.w * SCALE;
+      const ld = lv.h * SCALE;
+      const cx = (lv.x + lv.w / 2) * SCALE;
+      const cz = (lv.y + lv.h / 2) * SCALE;
+      const rim = new THREE.Mesh(new THREE.PlaneGeometry(lw + 0.2, ld + 0.2), lavaRimMat);
+      rim.rotation.x = -Math.PI / 2;
+      rim.position.set(cx, 0.025, cz);
+      this.arenaGroup.add(rim);
+      const pool = new THREE.Mesh(new THREE.PlaneGeometry(lw, ld), lavaMat);
+      pool.rotation.x = -Math.PI / 2;
+      pool.position.set(cx, 0.04, cz);
+      this.arenaGroup.add(pool);
+    }
+
+    // 7. 3D Spike Traps (metal grates + rising 3D spike cones)
+    const grateMat = new THREE.MeshStandardMaterial({ color: 0x3b3548, roughness: 0.6, metalness: 0.65 });
+    const spikeGeom = new THREE.ConeGeometry(0.14, 0.65, 5);
+    for (const st of arena.spikeTraps) {
+      const grp = new THREE.Group();
+      grp.position.set(st.x * SCALE, 0, st.y * SCALE);
+      const plate = new THREE.Mesh(new THREE.CylinderGeometry(st.r * SCALE, st.r * SCALE, 0.06, 8), grateMat);
+      plate.position.y = 0.03;
+      plate.receiveShadow = true;
+      grp.add(plate);
+
+      const warnMat = new THREE.MeshBasicMaterial({ color: 0xffb852, transparent: true, opacity: 0, depthWrite: false });
+      const warnRing = new THREE.Mesh(this.sharedGeom.ring, warnMat);
+      warnRing.rotation.x = -Math.PI / 2;
+      warnRing.position.y = 0.07;
+      warnRing.scale.setScalar(st.r * SCALE * 1.05);
+      grp.add(warnRing);
+
+      const coneMat = new THREE.MeshStandardMaterial({ color: 0xd9dbe8, roughness: 0.35, metalness: 0.8 });
+      const cones = [];
+      for (const [ox, oz] of [[0, 0], [-0.45, -0.35], [0.45, -0.35], [-0.45, 0.35], [0.45, 0.35]]) {
+        const cone = new THREE.Mesh(spikeGeom, coneMat);
+        cone.position.set(ox, -0.22, oz);
+        grp.add(cone);
+        cones.push(cone);
+      }
+      this.arenaGroup.add(grp);
+      this.spikeRefs.push({ trap: st, cones, warnMat });
+    }
+
+    // 8. 3D Volatile Explosive Crystals
+    for (const cr of arena.crystals) {
+      const grp = new THREE.Group();
+      grp.position.set(cr.x * SCALE, 0, cr.y * SCALE);
+      const cMat = new THREE.MeshBasicMaterial({ map: this.textures.crystal, alphaTest: 0.5, side: THREE.DoubleSide });
+      const sp = new THREE.Mesh(this.sharedGeom.billboard, cMat);
+      sp.scale.set(0.95, 1.2, 1);
+      sp.position.y = 0.58;
+      sp.rotation.x = BILLBOARD_TILT;
+      grp.add(sp);
+      const glow = new THREE.Mesh(
+        this.sharedGeom.ring,
+        new THREE.MeshBasicMaterial({ color: 0xff4fd8, transparent: true, opacity: 0.65, side: THREE.DoubleSide, depthWrite: false })
+      );
+      glow.rotation.x = -Math.PI / 2;
+      glow.position.y = 0.05;
+      glow.scale.setScalar(0.65);
+      grp.add(glow);
+      this.arenaGroup.add(grp);
+      this.crystalRefs.push({ crystal: cr, grp, sp, glow });
+    }
+
+    // 9. 3D Stone Archway Doors (W / N / E)
+    const archMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(biome.pillarTop), roughness: 0.8 });
+    const barMat = new THREE.MeshBasicMaterial({ color: 0xff3b52 });
+    for (const d of arena.doors) {
+      const grp = new THREE.Group();
+      grp.position.set(d.x * SCALE, 0, d.y * SCALE);
+      if (d.dir === 'W') grp.rotation.y = Math.PI / 2;
+      else if (d.dir === 'E') grp.rotation.y = -Math.PI / 2;
+      const zOff = 0.14;
+
+      const leftP = new THREE.Mesh(new THREE.BoxGeometry(0.45, 2.3, 0.55), archMat);
+      leftP.position.set(-1.15, 1.15, zOff);
+      leftP.castShadow = true;
+      const rightP = new THREE.Mesh(new THREE.BoxGeometry(0.45, 2.3, 0.55), archMat);
+      rightP.position.set(1.15, 1.15, zOff);
+      rightP.castShadow = true;
+      const topL = new THREE.Mesh(new THREE.BoxGeometry(2.85, 0.45, 0.68), archMat);
+      topL.position.set(0, 2.4, zOff);
+      topL.castShadow = true;
+      grp.add(leftP, rightP, topL);
+
+      const lockGrp = new THREE.Group();
+      for (const bx of [-0.65, -0.22, 0.22, 0.65]) {
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(0.11, 2.1, 0.12), barMat);
+        bar.position.set(bx, 1.05, zOff);
+        lockGrp.add(bar);
+      }
+      grp.add(lockGrp);
+
+      const rt = ROOM_TYPES[d.targetType] || ROOM_TYPES.combat;
+      const portalMat = new THREE.MeshBasicMaterial({
+        color: rt.hex,
+        transparent: true,
+        opacity: 0.78,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const portalPlane = new THREE.Mesh(new THREE.PlaneGeometry(1.85, 2.1), portalMat);
+      portalPlane.position.set(0, 1.08, zOff);
+      grp.add(portalPlane);
+
+      const dLight = new THREE.PointLight(rt.hex, 0, 8.5, 1.6);
+      dLight.position.set(0, 1.4, zOff + 1.1);
+      grp.add(dLight);
+
+      this.arenaGroup.add(grp);
+      this.doorRefs.push({ door: d, lockGrp, portalPlane, portalMat, dLight });
+    }
+
+    // 10. Interactive Room Props (Chest, Campfire, Merchant, Floor Portal)
+    if (arena.chest) {
+      const grp = new THREE.Group();
+      grp.position.set(arena.chest.x * SCALE, 0, arena.chest.y * SCALE);
+      const cMat = new THREE.MeshStandardMaterial({
+        map: arena.chest.opened ? this.textures.chestOpen : this.textures.chestClosed,
+        emissiveMap: arena.chest.opened ? this.textures.chestOpen : this.textures.chestClosed,
+        emissive: new THREE.Color(0xffffff),
+        emissiveIntensity: 0.5,
+        alphaTest: 0.5,
+        side: THREE.DoubleSide,
+      });
+      const sp = new THREE.Mesh(this.sharedGeom.billboard, cMat);
+      sp.scale.set(1.4, 1.2, 1);
+      sp.position.y = 0.6;
+      sp.rotation.x = BILLBOARD_TILT;
+      grp.add(sp);
+      const cLight = new THREE.PointLight(0xffd978, arena.chest.opened ? 1.5 : 5.5, 10, 1.5);
+      cLight.position.set(0, 1.3, 0.5);
+      grp.add(cLight);
+      this.arenaGroup.add(grp);
+      this.chestRef = { chest: arena.chest, mat: cMat, light: cLight };
+    }
+
+    if (arena.shrine) {
+      const grp = new THREE.Group();
+      grp.position.set(arena.shrine.x * SCALE, 0, arena.shrine.y * SCALE);
+      const fMat = new THREE.MeshBasicMaterial({
+        map: this.textures.campfire[0],
+        alphaTest: 0.5,
+        side: THREE.DoubleSide,
+      });
+      const sp = new THREE.Mesh(this.sharedGeom.billboard, fMat);
+      sp.scale.set(1.45, 1.35, 1);
+      sp.position.y = 0.65;
+      sp.rotation.x = BILLBOARD_TILT;
+      grp.add(sp);
+      const sLight = new THREE.PointLight(0x52f08e, arena.shrine.used ? 2.2 : 6.2, 11, 1.5);
+      sLight.position.set(0, 1.4, 0.5);
+      grp.add(sLight);
+      this.arenaGroup.add(grp);
+      this.shrineRef = { shrine: arena.shrine, mat: fMat, light: sLight };
+    }
+
+    if (arena.merchant) {
+      const grp = new THREE.Group();
+      grp.position.set(arena.merchant.x * SCALE, 0, arena.merchant.y * SCALE);
+      const mMat = new THREE.MeshStandardMaterial({
+        map: this.textures.merchant,
+        emissiveMap: this.textures.merchant,
+        emissive: new THREE.Color(0xffffff),
+        emissiveIntensity: 0.48,
+        alphaTest: 0.5,
+        side: THREE.DoubleSide,
+      });
+      const sp = new THREE.Mesh(this.sharedGeom.billboard, mMat);
+      sp.scale.set(1.42, 1.6, 1);
+      sp.position.y = 0.78;
+      sp.rotation.x = BILLBOARD_TILT;
+      grp.add(sp);
+      const mLight = new THREE.PointLight(0x4ce6e6, 5.2, 9.5, 1.5);
+      mLight.position.set(0.5, 1.3, 0.6);
+      grp.add(mLight);
+      this.arenaGroup.add(grp);
+      this.merchantRef = { merchant: arena.merchant, sp };
+    }
+
+    if (arena.floorPortal) {
+      const grp = new THREE.Group();
+      grp.position.set(arena.floorPortal.x * SCALE, 0.08, arena.floorPortal.y * SCALE);
+      const outer = new THREE.Mesh(
+        this.sharedGeom.ring,
+        new THREE.MeshBasicMaterial({ color: 0xffd978, transparent: true, opacity: 0.9, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false })
+      );
+      outer.rotation.x = -Math.PI / 2;
+      outer.scale.setScalar(1.55);
+      const inner = new THREE.Mesh(
+        this.sharedGeom.solidCircle,
+        new THREE.MeshBasicMaterial({ color: 0xb07aff, transparent: true, opacity: 0.75, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false })
+      );
+      inner.rotation.x = -Math.PI / 2;
+      inner.scale.setScalar(1.15);
+      const pLight = new THREE.PointLight(0xffd978, 8.5, 14, 1.4);
+      pLight.position.set(0, 1.4, 0);
+      grp.add(outer, inner, pLight);
+      grp.visible = !!arena.floorPortal.active;
+      this.arenaGroup.add(grp);
+      this.floorPortalRef = { portal: arena.floorPortal, grp, outer };
+    }
+
     this.lastArenaRevision = arena.revision;
   }
 
@@ -737,6 +969,51 @@ export class Renderer3D {
       br.light.intensity = br.baseInt + flick;
       const fi = Math.floor(t * 9 + br.phase * 2) % this.textures.brazier.length;
       br.flameMat.map = this.textures.brazier[fi];
+    }
+
+    // 1b. Update V3 Doors, Spike Traps, Crystals, Chest, Shrine, Merchant, Boss Portal
+    for (const dr of this.doorRefs) {
+      const open = !!dr.door.open;
+      dr.lockGrp.visible = !open;
+      dr.portalPlane.visible = open;
+      dr.dLight.intensity = open ? (5.5 + Math.sin(t * 6) * 1.1) : 0;
+      if (open) dr.portalMat.opacity = 0.65 + Math.sin(t * 5) * 0.16;
+    }
+    for (const sr of this.spikeRefs) {
+      const st = sr.trap;
+      const targetY = st.active ? 0.34 : (st.warn ? -0.06 : -0.24);
+      for (const cone of sr.cones) {
+        cone.position.y = lerp(cone.position.y, targetY, 0.35);
+      }
+      sr.warnMat.opacity = st.warn ? (0.45 + Math.sin(t * 28) * 0.3) : (st.active ? 0.85 : 0);
+      sr.warnMat.color.setHex(st.active ? 0xff4d5e : 0xffb852);
+    }
+    for (const cr of this.crystalRefs) {
+      cr.grp.visible = !cr.crystal.exploded;
+      if (!cr.crystal.exploded) {
+        cr.sp.position.y = 0.58 + Math.sin(t * 4 + cr.crystal.x) * 0.08;
+        cr.glow.scale.setScalar(0.62 + Math.sin(t * 6) * 0.08);
+      }
+    }
+    if (this.chestRef) {
+      const tex = this.chestRef.chest.opened ? this.textures.chestOpen : this.textures.chestClosed;
+      this.chestRef.mat.map = tex;
+      this.chestRef.mat.emissiveMap = tex;
+      this.chestRef.light.intensity = this.chestRef.chest.opened ? 1.5 : 5.5 + Math.sin(t * 4) * 0.8;
+    }
+    if (this.shrineRef) {
+      const fi = Math.floor(t * 7) % this.textures.campfire.length;
+      this.shrineRef.mat.map = this.textures.campfire[fi];
+      this.shrineRef.light.intensity = this.shrineRef.shrine.used ? 2.2 : 6.0 + Math.sin(t * 8) * 0.8;
+    }
+    if (this.merchantRef) {
+      this.merchantRef.sp.position.y = 0.78 + Math.sin(t * 3) * 0.05;
+    }
+    if (this.floorPortalRef) {
+      this.floorPortalRef.grp.visible = !!this.floorPortalRef.portal.active;
+      if (this.floorPortalRef.grp.visible) {
+        this.floorPortalRef.outer.rotation.z = t * 2.5;
+      }
     }
 
     // 2. Smooth 3/4 HD-2D camera + zoom + 3-axis trauma shake
@@ -1055,7 +1332,7 @@ export class Renderer3D {
       slot.mesh.position.set(d.x * SCALE, 0.018, d.y * SCALE);
       slot.mesh.scale.set(rad, rad * 0.9, 1);
       if (d.kind === 'slime') slot.mat.color.setHex(0x20b58d);
-      else if (d.kind === 'fire') slot.mat.color.setHex(0xff5a1f);
+      else if (d.kind === 'fire' || d.kind === 'player_fire') slot.mat.color.setHex(d.kind === 'player_fire' ? 0xff9642 : 0xff5a1f);
       else slot.mat.color.setHex(0x0b0710);
       slot.mat.opacity = clamp(d.life / 2, 0, 1) * 0.65;
     }
