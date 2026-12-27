@@ -15,6 +15,7 @@ export class Arena {
     this.braziers = [];
     this.portals = [];
     this.urns = [];
+    this.revision = 0;
     this.staticLayer = document.createElement('canvas');
     this.staticLayer.width = WORLD_W;
     this.staticLayer.height = WORLD_H;
@@ -22,6 +23,7 @@ export class Arena {
   }
 
   generate(wave) {
+    this.revision += 1;
     this.biome = getBiomeForWave(wave);
     this.floorMap = [];
     this.portals = [];

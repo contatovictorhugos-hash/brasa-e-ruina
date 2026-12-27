@@ -12,10 +12,19 @@ import { rollRelicChoices } from './relics.js';
 import { drawSprite } from './sprites.js';
 
 export class GameEngine {
-  constructor(canvas, sprites, audio, callbacks) {
+  constructor(canvas, sprites, audio, callbacks, opts = {}) {
     this.canvas = canvas;
-    this.ctx = canvas.getContext('2d');
-    this.ctx.imageSmoothingEnabled = false;
+    this.renderer3d = opts.renderer3d || null;
+    this.overlayCanvas = opts.overlayCanvas || null;
+    if (this.overlayCanvas) {
+      this.overlayCtx = this.overlayCanvas.getContext('2d');
+      this.overlayCtx.imageSmoothingEnabled = false;
+      this.ctx = this.overlayCtx;
+    } else {
+      this.overlayCtx = null;
+      this.ctx = canvas.getContext('2d');
+      if (this.ctx) this.ctx.imageSmoothingEnabled = false;
+    }
     this.sprites = sprites;
     this.audio = audio;
     this.cb = callbacks;
@@ -78,6 +87,8 @@ export class GameEngine {
       right: false,
       mouseScreenX: VIEW_W / 2,
       mouseScreenY: VIEW_H / 2,
+      mouseNdcX: 0,
+      mouseNdcY: 0,
       mouseWorldX: WORLD_W / 2 + 40,
       mouseWorldY: WORLD_H / 2,
       hasMouse: false,
@@ -631,9 +642,15 @@ export class GameEngine {
       return;
     }
 
-    // Update world mouse coordinates
-    this.input.mouseWorldX = this.input.mouseScreenX + this.camX;
-    this.input.mouseWorldY = this.input.mouseScreenY + this.camY;
+    // Update world mouse coordinates (exact 3D raycast when Renderer3D is active)
+    if (this.renderer3d && this.input.hasMouse) {
+      const wp = this.renderer3d.screenToWorld(this.input.mouseNdcX, this.input.mouseNdcY);
+      this.input.mouseWorldX = wp.x;
+      this.input.mouseWorldY = wp.y;
+    } else {
+      this.input.mouseWorldX = this.input.mouseScreenX + this.camX;
+      this.input.mouseWorldY = this.input.mouseScreenY + this.camY;
+    }
 
     // Continuous attack if holding LMB
     if (this.input.lmbDown && this.player.attackCd <= 0.08) {
@@ -951,6 +968,15 @@ export class GameEngine {
   }
 
   _render() {
+    if (this.renderer3d) {
+      this.renderer3d.render(this);
+      this._renderOverlay2D();
+      if (this.state === 'playing' && this.miniCtx) {
+        this._renderMinimap(this.miniCtx);
+      }
+      return;
+    }
+
     const ctx = this.ctx;
     ctx.imageSmoothingEnabled = false;
     ctx.fillStyle = this.arena.biome.bg;
@@ -1037,6 +1063,87 @@ export class GameEngine {
         this._renderMinimap(this.miniCtx);
       }
     }
+  }
+
+  _renderOverlay2D() {
+    const ctx = this.overlayCtx;
+    if (!ctx) return;
+    ctx.clearRect(0, 0, VIEW_W, VIEW_H);
+    ctx.imageSmoothingEnabled = false;
+
+    // Screen flash (ultimate / boss kill)
+    if (this.flashAlpha > 0) {
+      ctx.save();
+      ctx.globalAlpha = this.reducedMotion ? Math.min(0.14, this.flashAlpha * 0.4) : this.flashAlpha;
+      ctx.fillStyle = '#fff5d1';
+      ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+      ctx.restore();
+    }
+
+    if (this.state !== 'playing') return;
+
+    // Projected damaged enemy mini-HP bars & offscreen directional arrows
+    const pad = 12;
+    for (const e of this.enemies) {
+      if (e.dead || e.state === 'blink_out') continue;
+      const topElev = e.isBoss ? 2.5 : (e.type === 'bramble_golem' ? 1.65 : 1.25);
+      const pt = this.renderer3d.worldToOverlay(e.x, e.y, topElev, VIEW_W, VIEW_H);
+      if (!pt || pt.x < 4 || pt.x > VIEW_W - 4 || pt.y < 4 || pt.y > VIEW_H - 4) {
+        const refX = pt ? pt.x : VIEW_W / 2;
+        const refY = pt ? pt.y : VIEW_H / 2;
+        const ix = clamp(refX, pad, VIEW_W - pad);
+        const iy = clamp(refY, pad + 26, VIEW_H - pad - 24);
+        const a = Math.atan2(refY - iy, refX - ix);
+        ctx.save();
+        ctx.translate(Math.round(ix), Math.round(iy));
+        ctx.rotate(a);
+        ctx.fillStyle = e.isBoss ? '#ffd566' : '#ff5252';
+        ctx.beginPath();
+        ctx.moveTo(5, 0);
+        ctx.lineTo(-3, -4);
+        ctx.lineTo(-3, 4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+        continue;
+      }
+
+      if (!e.isBoss && e.hp < e.maxHp) {
+        const bw = e.type === 'bramble_golem' ? 20 : 15;
+        const bh = 3;
+        const bx = Math.round(pt.x - bw / 2);
+        const by = Math.round(pt.y - 4);
+        ctx.fillStyle = '#09060d';
+        ctx.fillRect(bx - 1, by - 1, bw + 2, bh + 2);
+        ctx.fillStyle = '#331c2a';
+        ctx.fillRect(bx, by, bw, bh);
+        ctx.fillStyle = e.elite ? '#ffd566' : '#e03c4d';
+        ctx.fillRect(bx, by, Math.max(1, Math.round(bw * (e.hp / e.maxHp))), bh);
+      }
+    }
+
+    // Projected floating damage numbers (crisp outlined pixel font!)
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const tx of this.effects.texts) {
+      const elev = 1.0 + (tx.t / tx.dur) * 1.1;
+      const pt = this.renderer3d.worldToOverlay(tx.x, tx.y, elev, VIEW_W, VIEW_H);
+      if (!pt) continue;
+      const f = tx.t / tx.dur;
+      ctx.globalAlpha = f > 0.65 ? 1 - (f - 0.65) / 0.35 : 1;
+      ctx.font = tx.crit ? 'bold 9px "Press Start 2P", monospace' : 'bold 7px "Silkscreen", monospace';
+      const rx = Math.round(pt.x);
+      const ry = Math.round(pt.y);
+      ctx.fillStyle = '#0c0812';
+      ctx.fillText(tx.text, rx + 1, ry);
+      ctx.fillText(tx.text, rx - 1, ry);
+      ctx.fillText(tx.text, rx, ry + 1);
+      ctx.fillText(tx.text, rx, ry - 1);
+      ctx.fillStyle = tx.color;
+      ctx.fillText(tx.text, rx, ry);
+    }
+    ctx.restore();
   }
 
   _renderMinimap(mctx) {

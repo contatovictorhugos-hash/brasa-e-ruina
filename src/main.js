@@ -1,15 +1,18 @@
-// Main entrypoint: native <dialog> modals, weapon selector, minimap, touch controls, visibility auto-pause
+// Main entrypoint: Three.js HD-2D renderer, native <dialog> modals, weapon selector, minimap, touch controls
 
 import { VIEW_W, VIEW_H, WEAPONS } from './palette.js';
 import { initSprites } from './sprites.js';
 import { AudioManager } from './audio.js';
+import { Renderer3D } from './renderer3d.js';
 import { GameEngine } from './engine.js';
 import { RARITY_LABELS } from './relics.js';
 import { BESTIARY } from './enemies.js';
 
 const $ = (id) => document.getElementById(id);
 
+const viewport = $('viewport');
 const canvas = $('gameCanvas');
+const overlayCanvas = $('overlayCanvas');
 const minimapCanvas = $('minimapCanvas');
 const hud = $('hud');
 const titleScreen = $('titleScreen');
@@ -24,11 +27,19 @@ const touchControls = $('touchControls');
 const sprites = initSprites();
 const audio = new AudioManager();
 
+let renderer3d = null;
+try {
+  renderer3d = new Renderer3D(canvas, sprites);
+} catch (err) {
+  console.warn('WebGL/Renderer3D unavailable, falling back to 2D:', err);
+}
+
 let currentRelicChoices = [];
 let toastTimer = null;
 let lastRelicSignature = '';
 let selectedWeapon = 'sword';
 let touchEnabled = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+let bloomEnabled = true;
 
 function openDialog(dlg) {
   if (!dlg.open) dlg.showModal();
@@ -38,7 +49,7 @@ function closeDialog(dlg) {
   if (dlg.open) dlg.close();
 }
 
-// Progressive fallback for <dialog closedby="any"> on browsers without native support (Modern Web Guidance)
+// Progressive fallback for <dialog closedby="any"> (Modern Web Guidance)
 if (typeof HTMLDialogElement !== 'undefined' && !('closedBy' in HTMLDialogElement.prototype)) {
   const outside = (e, dialog) => {
     const r = dialog.getBoundingClientRect();
@@ -76,6 +87,11 @@ function applyWeaponUi(weaponId) {
   $('iconCombo').src = sprites.weapons[w.iconKey].dataUrl;
   $('comboSlotName').textContent = w.comboLabel;
   $('waveSlotName').textContent = w.waveLabel;
+  if (engine && engine.state === 'title') {
+    engine.selectedWeapon = weaponId;
+    engine.player.weapon = w;
+    engine.player.weaponId = w.id;
+  }
 }
 
 for (const btn of document.querySelectorAll('.weapon-card')) {
@@ -283,29 +299,49 @@ function openGameOver(data) {
   openDialog(gameOverModal);
 }
 
-const engine = new GameEngine(canvas, sprites, audio, {
-  onHudUpdate: updateHud,
-  onWaveToast: showWaveToast,
-  onOpenRelicModal: openRelicModal,
-  onPauseChange(paused) {
-    if (paused) openDialog(pauseModal);
-    else closeDialog(pauseModal);
+const engine = new GameEngine(
+  canvas,
+  sprites,
+  audio,
+  {
+    onHudUpdate: updateHud,
+    onWaveToast: showWaveToast,
+    onOpenRelicModal: openRelicModal,
+    onPauseChange(paused) {
+      if (paused) openDialog(pauseModal);
+      else closeDialog(pauseModal);
+    },
+    onGameOver: openGameOver,
+    onShowTitle() {
+      hud.classList.add('hidden');
+      closeDialog(pauseModal);
+      closeDialog(gameOverModal);
+      closeDialog(relicModal);
+      titleScreen.classList.remove('hidden');
+      $('bestScore').textContent = engine.bestScore.toLocaleString('pt-BR');
+      $('bestWave').textContent = String(engine.bestWave);
+    },
   },
-  onGameOver: openGameOver,
-  onShowTitle() {
-    hud.classList.add('hidden');
-    closeDialog(pauseModal);
-    closeDialog(gameOverModal);
-    closeDialog(relicModal);
-    titleScreen.classList.remove('hidden');
-    $('bestScore').textContent = engine.bestScore.toLocaleString('pt-BR');
-    $('bestWave').textContent = String(engine.bestWave);
-  },
-});
+  { renderer3d, overlayCanvas: renderer3d ? overlayCanvas : null }
+);
 
 engine.setMinimapCanvas(minimapCanvas);
 $('bestScore').textContent = engine.bestScore.toLocaleString('pt-BR');
 $('bestWave').textContent = String(engine.bestWave);
+
+// Keep 3D WebGL canvas & EffectComposer locked to viewport size
+function handleResize() {
+  if (!renderer3d) return;
+  const r = viewport.getBoundingClientRect();
+  if (r.width > 0 && r.height > 0) {
+    renderer3d.resize(r.width, r.height);
+  }
+}
+window.addEventListener('resize', handleResize);
+if (typeof ResizeObserver !== 'undefined') {
+  new ResizeObserver(handleResize).observe(viewport);
+}
+handleResize();
 
 // Native <dialog> cancel/close guards
 pauseModal.addEventListener('cancel', (e) => {
@@ -345,6 +381,14 @@ $('btnMute').addEventListener('click', () => {
   $('btnMute').style.opacity = muted ? '0.6' : '1';
 });
 
+$('btnBloom').addEventListener('click', () => {
+  audio.playUiClick();
+  bloomEnabled = !bloomEnabled;
+  if (renderer3d) renderer3d.setBloomEnabled(bloomEnabled);
+  $('btnBloom').setAttribute('aria-pressed', bloomEnabled ? 'true' : 'false');
+  $('btnBloom').style.opacity = bloomEnabled ? '1' : '0.55';
+});
+
 $('btnCrt').addEventListener('click', () => {
   audio.playUiClick();
   crtOverlay.classList.toggle('active');
@@ -361,11 +405,15 @@ $('btnPause').addEventListener('click', () => {
   engine.togglePause();
 });
 
-// Mouse controls on canvas
+// Mouse controls on canvas (NDC for exact 3D ground-plane raycast!)
 function updateMousePos(e) {
   const rect = canvas.getBoundingClientRect();
-  engine.input.mouseScreenX = ((e.clientX - rect.left) / rect.width) * VIEW_W;
-  engine.input.mouseScreenY = ((e.clientY - rect.top) / rect.height) * VIEW_H;
+  const nx = (e.clientX - rect.left) / rect.width;
+  const ny = (e.clientY - rect.top) / rect.height;
+  engine.input.mouseScreenX = nx * VIEW_W;
+  engine.input.mouseScreenY = ny * VIEW_H;
+  engine.input.mouseNdcX = nx * 2 - 1;
+  engine.input.mouseNdcY = -(ny * 2 - 1);
   engine.input.hasMouse = true;
 }
 
@@ -545,5 +593,5 @@ window.addEventListener('blur', () => {
   resetStick();
 });
 
-// Boot live dungeon attract screen
+// Boot live HD-2D dungeon attract screen
 engine.startLoop();

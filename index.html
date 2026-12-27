@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>BRASA &amp; RUÍNA — Roguelike Pixel Art</title>
+  <title>BRASA &amp; RUÍNA — Roguelike HD-2D</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Silkscreen:wght@400;700&display=swap" rel="stylesheet" />
@@ -12,7 +12,8 @@
 <body>
   <main id="game-shell" class="game-shell">
     <div id="viewport" class="viewport">
-      <canvas id="gameCanvas" width="480" height="270" aria-label="Arena de combate Brasa e Ruína"></canvas>
+      <canvas id="gameCanvas" width="960" height="540" aria-label="Arena 3D de combate Brasa e Ruína"></canvas>
+      <canvas id="overlayCanvas" width="480" height="270" aria-hidden="true"></canvas>
       <div id="crtOverlay" class="crt-overlay" aria-hidden="true"></div>
       <div id="vignette" class="vignette" aria-hidden="true"></div>
 
@@ -82,6 +83,7 @@
               </div>
               <div class="util-btns">
                 <button id="btnMute" class="pixel-btn icon-btn" type="button" title="Alternar som (M)" aria-label="Alternar som">♪</button>
+                <button id="btnBloom" class="pixel-btn icon-btn" type="button" title="Alternar brilho HDR / Bloom" aria-label="Alternar Bloom" aria-pressed="true">✦</button>
                 <button id="btnCrt" class="pixel-btn icon-btn" type="button" title="Alternar scanlines CRT" aria-label="Alternar scanlines">▦</button>
                 <button id="btnTouchToggle" class="pixel-btn icon-btn" type="button" title="Alternar controles de toque" aria-label="Controles de toque" aria-pressed="false">◎</button>
                 <button id="btnPause" class="pixel-btn icon-btn" type="button" title="Pausar (Esc / P)" aria-label="Pausar">II</button>
@@ -173,7 +175,7 @@
         <div class="title-box">
           <div class="title-crest" aria-hidden="true"></div>
           <h1 class="game-title">BRASA &amp; RUÍNA</h1>
-          <p class="game-subtitle">Aço, cinzas e relíquias em uma descida sem retorno</p>
+          <p class="game-subtitle">Roguelike HD-2D · Aço, cinzas e relíquias em uma descida sem retorno</p>
 
           <div class="title-records">
             <span class="record-pill">Recorde: <strong id="bestScore">0</strong> almas</span>
